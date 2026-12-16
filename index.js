@@ -128,7 +128,7 @@ function fmt(m, d, chName) {
   }
   if (m.reply) b = `(reply to "${clip(m.reply.text, 50)}") ` + b;
   const rx = Object.keys(m.rx || {}); if (rx.length) b += ` [reactions: ${rx.join(' ')}]`;
-  if (m.mine) b += ` [${userName()} reacted ${m.mine}]`;
+  if (m.mine) b += ` [${userName()} reacted with ${m.mine} to this message]`;
   return `[${tm(m.ts)}] ${who}: ${b}`;
 }
 function rpContext() {
@@ -140,6 +140,8 @@ function rpContext() {
 function styleRules(un) {
   const s = S();
   return [
+    `Every message is a short chat message: usually under 200 characters, at most 2-3 sentences. NEVER write a long roleplay post, scene description, inner thoughts or narration here; if there is a lot to say, split it into several short messages.`,
+    `React to emoji, stickers and reactions from ${un} according to their meaning and the character's attitude (a 👎, 🖕 or 😡 can offend or irritate, ❤️ or 😘 can please or embarrass, 😂 can amuse); do not ignore them.`,
     'Plain chat text only: no narration, no *actions*, no quotation marks around messages, no timestamps.',
     'Texting style that fits the character; short lines are fine. Do not repeat earlier messages.',
     `Optional tags, each in its own line or at the end of a line: [sticker: emoji], [photo: description of the image], [voice: spoken words], [react: emoji] (a reaction to ${un}'s last message, not a message), [reply] at the line start to quote ${un}'s last message.`,
@@ -176,7 +178,7 @@ async function gen(prompt, post) {
   const c = ctx();
   let out;
   if (S().ctxMode === 'raw') {
-    const f = c.generateRaw, full = rpContext() + prompt, sys = 'You simulate a Telegram messenger for a roleplay. Follow the output rules strictly.';
+    const f = c.generateRaw, full = rpContext() + prompt, sys = 'You simulate a Telegram messenger for a roleplay. Follow the output rules strictly. Write only short chat messages, never roleplay posts.';
     out = f.length >= 2 ? await f(full, null, false, false, sys) : await f({ prompt: full, systemPrompt: sys });
   } else {
     const f = c.generateQuietPrompt;
@@ -195,7 +197,8 @@ function parseReply(raw, ct, d) {
       const mem = mm && members.find(x => x.name.toLowerCase() === mm[1].trim().toLowerCase());
       if (mem) { from = mem.id; line = mm[2].trim(); } else from = members[0]?.id || ct.id;
     } else line = line.replace(new RegExp('^\\**' + ct.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\**\\s*[:：]\\s*', 'i'), '');
-    if (/^\*[^*]+\*$/.test(line)) continue;
+    line = line.replace(/\*[^*\n]+\*/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    if (!line) continue;
     if (/^\[reply\]/i.test(line)) { reply = true; line = line.replace(/^\[reply\]\s*/i, ''); }
     line = line.replace(/^["“«](.*)["”»]$/, '$1');
     const re = /\[(sticker|photo|voice|react):\s*([^\]]+)\]/gi;
@@ -211,7 +214,15 @@ function parseReply(raw, ct, d) {
     }
     flush(line.slice(last));
   }
-  return { items: items.slice(0, Math.max(S().maxMsgs * 2, 4)), reacts };
+  const split = [];
+  for (const it of items) {
+    if (it.t !== 'text' || it.text.length <= 240) { split.push(it); continue; }
+    let buf = '', first = true;
+    const flushB = () => { if (buf.trim()) { split.push({ ...it, text: buf.trim(), reply: it.reply && first }); first = false; } buf = ''; };
+    for (const sent of it.text.split(/(?<=[.!?…])\s+/)) { if (buf && (buf + ' ' + sent).length > 200) flushB(); buf += (buf ? ' ' : '') + sent; }
+    flushB();
+  }
+  return { items: split.slice(0, Math.max(S().maxMsgs + 1, 3)), reacts };
 }
 
 /* ---------- messaging core ---------- */
@@ -412,7 +423,7 @@ function openChat(id) {
     <div class="tgp-ct" data-act="editct">${avatar(ct, 38)}<div><div class="tgp-ct-n">${esc(ct.name)}</div><div class="tgp-ct-s" id="tgp-hs"></div></div></div>
     <button class="tgp-ib" data-act="chatmenu">${I.dots}</button></header>
     <div id="tgp-msgs" class="tgp-scroll"></div><div id="tgp-reply" hidden></div>
-    ${own ? `<footer class="tgp-comp"><button class="tgp-ib" data-act="attach">${I.clip}</button><textarea id="tgp-input" rows="1" placeholder="${ct.type === 'channel' ? 'Опубликовать…' : 'Сообщение'}"></textarea><button class="tgp-ib" data-act="emoji">${I.smile}</button><button class="tgp-ib tgp-go" id="tgp-go" data-act="go">${I.spark}</button></footer>`
+    ${own ? `<footer class="tgp-comp"><button class="tgp-ib" data-act="attach">${I.clip}</button><textarea id="tgp-input" rows="1" spellcheck="false" placeholder="${ct.type === 'channel' ? 'Опубликовать…' : 'Сообщение'}"></textarea><button class="tgp-ib" data-act="emoji">${I.smile}</button><button class="tgp-ib tgp-go" id="tgp-go" data-act="go">${I.spark}</button></footer>`
       : `<footer class="tgp-comp bar"><button class="tgp-btn" data-act="newpost">✨ Новый пост от ИИ</button></footer>`}
     <div id="tgp-emoji" hidden></div>`;
   $('#tgp-chat').classList.add('on'); $('#tgp-main').classList.add('away');
@@ -506,7 +517,7 @@ function menuSheet(items) { sheet({ menu: true, actions: [...items, { label: 'О
 
 function msgMenu(mid) {
   const d = D(), ct = d.contacts[UI.chat], m = (d.threads[ct.id] || []).find(x => x.id === mid); if (!m) return;
-  const rx = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+  const rx = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '😡', '🙄', '💔', '🤡', '🤮', '💩', '🥱', '😒', '🤨', '🖕', '💀'];
   sheet({ html: `<div class="tgp-rxbar">${rx.map(e => `<button data-act="react" data-id="${mid}" data-e="${e}">${e}</button>`).join('')}</div>`, menu: true, actions: [
     ...(ct.type !== 'channel' ? [{ label: 'Ответить', fn: () => { UI.replyTo = { id: m.id, name: m.from === 'u' ? userName() : (d.contacts[m.from]?.name || ct.name), text: msgPreview(m) }; UI.editing = null; renderReplyBar(); $('#tgp-input')?.focus(); } }] : []),
     { label: 'Копировать', fn: () => navigator.clipboard?.writeText(m.text || m.desc || '') },
@@ -517,6 +528,8 @@ function msgMenu(mid) {
 function react(mid, e) {
   const d = D(), arr = d.threads[UI.chat] || [], m = arr.find(x => x.id === mid); if (!m) return;
   m.mine = m.mine === e ? null : e; closeSheet(); renderMsgs(); save();
+  const ct = d.contacts[UI.chat];
+  if (m.mine && m.from !== 'u' && ct && (ct.type === 'dm' || ct.type === 'group')) armAuto(ct.id);
 }
 function chatMenu() {
   const d = D(), ct = d.contacts[UI.chat], id = ct.id;
@@ -567,8 +580,8 @@ function attachPhoto() {
 function emojiPanel() {
   const p = $('#tgp-emoji'); if (!p) return;
   if (!p.hidden) { p.hidden = true; return; }
-  const E = '😀😂🥹😍🥰😘😎🤔😏😢😭😡🥺😴🤗🙄😱🤝👍👎👏🙏💪🔥❤️💔💋✨🎉🌹🍷☕🌙⭐🐱🐶👀💀🫶😌😤🥲😬'.match(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu) || [];
-  p.innerHTML = `<div class="hint">Нажмите — отправить стикером · зажмите — вставить в текст</div><div class="grid">${E.map(e => `<button data-act="stk" data-e="${e}">${e}</button>`).join('')}</div>`; p.hidden = false;
+  const E = '😀😂🥹😍🥰😘😎🤔😏😒😢😭😡🤬🥺😴🤗🙄😱😳😐🙃😤😔😞😰🤢🤮🤡💩🤝👍👎👏🙏💪🔥❤️💔💋✨🎉🌹🍷☕🌙⭐🐱🐶👀💀🫶😌🥲😬🖕'.match(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu) || [];
+  p.innerHTML = `<div class="hint">Нажмите — отправить стикером</div><div class="grid">${E.map(e => `<button data-act="stk" data-e="${e}">${e}</button>`).join('')}</div>`; p.hidden = false;
 }
 
 /* ---------- forms ---------- */

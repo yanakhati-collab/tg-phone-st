@@ -103,3 +103,9 @@
 #tgp-banner{position:fixed;top:8px;left:50%;transform:translate(-50%,-150%);width:min(92vw,360px);z-index:5100;background:rgba(28,38,50,.96);color:#fff;border-radius:18px;padding:9px 12px;display:flex;gap:10px;align-items:center;box-shadow:0 10px 30px rgba(0,0,0,.5);transition:transform .35s cubic-bezier(.2,.9,.3,1.2);cursor:pointer;font-family:-apple-system,"Segoe UI",sans-serif}
 #tgp-banner.show{transform:translate(-50%,0)}#tgp-banner div{display:flex;flex-direction:column;min-width:0;font-size:14px}#tgp-banner b{font-size:14px}#tgp-banner span{opacity:.75;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #tgp-banner .tgp-av{font-weight:600}
+
+#tgp-overlay .tgp-ib,#tgp-overlay .tgp-go{color:var(--acc)}
+#tgp-overlay .tgp-link{color:var(--acc)}#tgp-overlay .tgp-link.dng{color:#ff5a5a}
+#tgp-overlay .tgp-btn.pri{color:#fff}#tgp-overlay .tgp-btn.danger{color:#ff5a5a}#tgp-overlay .tgp-btn.cancel{color:var(--acc)}
+#tgp-overlay .tgp-comp textarea{scrollbar-width:none}#tgp-overlay .tgp-comp textarea::-webkit-scrollbar{display:none}
+.tgp-rxbar{flex-wrap:wrap;border-radius:18px}.tgp-rxbar button{width:16.6%}
