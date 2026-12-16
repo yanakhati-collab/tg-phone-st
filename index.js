@@ -1,0 +1,748 @@
+/* Telegram Phone for SillyTavern — только Telegram: чаты, группы, каналы, несколько сообщений подряд */
+(() => {
+'use strict';
+const MOD = 'tg_phone';
+const DEF = { enabled: true, showFab: true, frame: true, theme: 'night', wallpaper: '', autoDelay: 5, minMsgs: 1, maxMsgs: 4,
+  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1 };
+
+const $ = (s, r = document) => r.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ctx = () => SillyTavern.getContext();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const rnd = (a, b) => Math.floor(a + Math.random() * (b - a + 1));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const clip = (s, n) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+const plural = (n, f) => { const a = Math.abs(n) % 100, b = a % 10; return a > 10 && a < 20 ? f[2] : b > 1 && b < 5 ? f[1] : b === 1 ? f[0] : f[2]; };
+
+/* ---------- icons ---------- */
+const sv = (p, vb = '0 0 24 24') => `<svg viewBox="${vb}">${p}</svg>`;
+const st = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+const I = {
+  plane: sv('<path fill="currentColor" d="M2.5 11.2 21 3.5c.9-.4 1.7.3 1.5 1.2l-3 14.5c-.2 1-1.3 1.3-2 .7l-4.4-3.3-2.3 2.2c-.5.5-1.3.3-1.5-.4l-1-3.5-4.1-1.4c-.8-.3-.8-1.4-.2-1.5z"/>'),
+  back: sv(`<path d="M15 5l-7 7 7 7" ${st} stroke-width="2.4"/>`),
+  send: sv('<circle cx="16" cy="16" r="16" fill="currentColor"/><path d="M16 23V9m-6 6 6-6 6 6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>', '0 0 32 32'),
+  spark: sv(`<path d="M11 3l1.9 5.6L18.5 10.5l-5.6 1.9L11 18l-1.9-5.6L3.5 10.5l5.6-1.9z" ${st}/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z" ${st} stroke-width="1.6"/>`),
+  clip: sv(`<path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.9-8.9a3.3 3.3 0 0 1 4.7 4.7l-8.9 8.9a1.7 1.7 0 0 1-2.4-2.4l8.2-8.2" ${st}/>`),
+  smile: sv(`<circle cx="12" cy="12" r="9.5" ${st}/><path d="M8 14.5c1 1.4 2.4 2 4 2s3-.6 4-2" ${st}/><circle cx="9" cy="10" r="1" fill="currentColor"/><circle cx="15" cy="10" r="1" fill="currentColor"/>`),
+  dots: sv('<circle cx="12" cy="5" r="1.8" fill="currentColor"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><circle cx="12" cy="19" r="1.8" fill="currentColor"/>'),
+  check: sv(`<path d="M1.5 6l3.5 3.5L11.5 2" ${st} stroke-width="1.8"/>`, '0 0 16 12'),
+  dcheck: sv(`<path d="M1 6l3.5 3.5L11 2M7 8.8l.7.7L14.5 2" ${st} stroke-width="1.7"/>`, '0 0 16 12'),
+  compose: sv(`<path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" ${st}/><path d="M13.5 6.5l4 4" ${st}/>`),
+  search: sv(`<circle cx="11" cy="11" r="6.5" ${st}/><path d="M16 16l4.5 4.5" ${st}/>`),
+  close: sv(`<path d="M6 6l12 12M18 6L6 18" ${st} stroke-width="2.2"/>`),
+  bookmark: sv('<path fill="#fff" d="M7 3h10a1 1 0 0 1 1 1v17l-6-4-6 4V4a1 1 0 0 1 1-1z"/>'),
+  chats: sv(`<path d="M4 5h16v11H11l-4.5 4v-4H4z" ${st}/>`),
+  contacts: sv(`<circle cx="12" cy="8" r="3.6" ${st}/><path d="M5 20c.6-3.6 3.3-5.6 7-5.6s6.4 2 7 5.6" ${st}/>`),
+  gear: sv(`<circle cx="12" cy="12" r="3" ${st}/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8" ${st}/>`),
+  eye: sv(`<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" ${st}/><circle cx="12" cy="12" r="2.8" ${st}/>`),
+  play: sv('<path fill="currentColor" d="M8 5.5v13l11-6.5z"/>'),
+};
+
+/* ---------- settings & data ---------- */
+function S() {
+  const es = ctx().extensionSettings;
+  const s = (es[MOD] = es[MOD] || {});
+  for (const k in DEF) if (!(k in s)) s[k] = DEF[k];
+  return s;
+}
+const saveS = () => ctx().saveSettingsDebounced();
+function holder() {
+  const c = ctx();
+  const cid = c.getCurrentChatId ? c.getCurrentChatId() : c.chatId;
+  if (S().scope === 'chat' && cid && c.chatMetadata) return { obj: c.chatMetadata, key: MOD, chat: true, cid };
+  return { obj: S(), key: 'data', chat: false, cid: 'global' };
+}
+const curKey = () => { const h = holder(); return h.cid + '|' + h.chat; };
+function D() {
+  const h = holder();
+  return h.obj[h.key] || (h.obj[h.key] = { contacts: {}, threads: {}, unread: {}, init: false });
+}
+let saveT;
+function save() {
+  clearTimeout(saveT);
+  saveT = setTimeout(() => {
+    const c = ctx();
+    if (holder().chat) { (c.saveMetadata || c.saveMetadataDebounced)?.call(c); } else c.saveSettingsDebounced();
+    refreshInject();
+  }, 500);
+}
+const now = () => Date.now() + (S().offset || 0);
+const tm = ts => new Date(ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+function dayLabel(ts) {
+  const d = new Date(ts), n = new Date(now());
+  if (d.toDateString() === n.toDateString()) return 'Сегодня';
+  const y = new Date(n); y.setDate(n.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return 'Вчера';
+  return d.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+}
+const userName = () => ctx().name1 || 'User';
+
+function addCharContact(d, ch) {
+  if (Object.values(d.contacts).some(x => x.charAvatar === ch.avatar)) return;
+  const id = uid();
+  d.contacts[id] = { id, type: 'dm', name: ch.name, bio: '', status: 'в сети', charAvatar: ch.avatar, created: now(),
+    avatar: '/thumbnail?type=avatar&file=' + encodeURIComponent(ch.avatar) };
+  d.threads[id] = [];
+}
+function ensureInit() {
+  const d = D();
+  if (d.init) return d;
+  d.init = true;
+  const c = ctx();
+  d.contacts.saved = { id: 'saved', type: 'saved', name: 'Избранное', created: 0 };
+  d.threads.saved = d.threads.saved || [];
+  try {
+    if (c.groupId) {
+      const g = (c.groups || []).find(x => x.id === c.groupId);
+      (g?.members || []).forEach(av => { const ch = c.characters.find(x => x.avatar === av); if (ch) addCharContact(d, ch); });
+    } else if (c.characterId !== undefined && c.characters?.[c.characterId]) addCharContact(d, c.characters[c.characterId]);
+  } catch (e) { console.warn('[tgp] init', e); }
+  return d;
+}
+
+/* ---------- state ---------- */
+const UI = { open: false, tab: 'chats', chat: null, replyTo: null, editing: null, search: '', voice: {} };
+const typing = {}, busy = {}, timers = {}, pending = {};
+let SHEET = [], SID = 0, FILECB = null, TMP = {};
+
+/* ---------- prompts ---------- */
+function cardOf(ct) {
+  const ch = ct.charAvatar ? ctx().characters.find(x => x.avatar === ct.charAvatar) : null;
+  return ch ? [ch.description, ch.personality, ch.scenario].filter(Boolean).join('\n') : '';
+}
+function curCharAvatar() { const c = ctx(); return c.characters?.[c.characterId]?.avatar; }
+function whoText(ct) {
+  const parts = [ct.bio];
+  if (ct.charAvatar && (S().ctxMode === 'raw' || ct.charAvatar !== curCharAvatar())) parts.push(cardOf(ct));
+  return parts.filter(Boolean).join('\n');
+}
+function fmt(m, d, chName) {
+  const who = m.from === 'u' ? userName() : m.from === 'ch' ? chName : (d.contacts[m.from]?.name || '?');
+  let b;
+  switch (m.t) {
+    case 'sticker': b = `[sticker ${m.text}]`; break;
+    case 'photo': b = `[photo: ${m.desc || 'image'}]${m.text ? ' ' + m.text : ''}`; break;
+    case 'voice': b = `[voice message: "${m.text}"]`; break;
+    default: b = m.text;
+  }
+  if (m.reply) b = `(reply to "${clip(m.reply.text, 50)}") ` + b;
+  const rx = Object.keys(m.rx || {}); if (rx.length) b += ` [reactions: ${rx.join(' ')}]`;
+  if (m.mine) b += ` [${userName()} reacted ${m.mine}]`;
+  return `[${tm(m.ts)}] ${who}: ${b}`;
+}
+function rpContext() {
+  const c = ctx(), ch = c.characters?.[c.characterId];
+  const persona = c.powerUserSettings?.persona_description || '';
+  const tail = (c.chat || []).slice(-6).map(m => `${m.name}: ${clip(m.mes, 400)}`).join('\n');
+  return `[Roleplay background]\nCharacter card: ${ch ? ch.name + '\n' + [ch.description, ch.personality, ch.scenario].filter(Boolean).join('\n') : '(none)'}\nUser persona (${userName()}): ${persona}\nRecent roleplay:\n${tail}\n\n`;
+}
+function styleRules(un) {
+  const s = S();
+  return [
+    'Plain chat text only: no narration, no *actions*, no quotation marks around messages, no timestamps.',
+    'Texting style that fits the character; short lines are fine. Do not repeat earlier messages.',
+    `Optional tags, each in its own line or at the end of a line: [sticker: emoji], [photo: description of the image], [voice: spoken words], [react: emoji] (a reaction to ${un}'s last message, not a message), [reply] at the line start to quote ${un}'s last message.`,
+    s.lang.trim() ? `Write in: ${s.lang.trim()}.` : 'Write in the same language as the roleplay.',
+    s.style.trim()
+  ].filter(Boolean).map((r, i) => `${i + 3}. ${r}`).join('\n');
+}
+function buildReplyPrompt(ct, d) {
+  const s = S(), un = userName();
+  const hist = (d.threads[ct.id] || []).slice(-40).map(m => fmt(m, d, ct.name)).join('\n') || '(empty chat)';
+  const lim = `${Math.min(s.minMsgs, s.maxMsgs)}-${Math.max(s.minMsgs, s.maxMsgs)}`;
+  let p;
+  if (ct.type === 'group') {
+    const mem = ct.members.map(id => d.contacts[id]).filter(Boolean);
+    p = `[OOC — Telegram simulation. Do not continue the roleplay scene. Write the messages that members of the Telegram group chat "${ct.name}" send right now.]\n` +
+      `Members (use these exact names):\n${mem.map(x => `- ${x.name}${whoText(x) ? ': ' + clip(whoText(x), 600) : ''}`).join('\n')}\n` +
+      `${un} is also in the group. Time in the story: ${tm(now())}.\nChat so far (oldest first):\n${hist}\n\nRules:\n` +
+      `1. Output ${lim} messages in total, each on its own line, in the format "Name: text". Not every member has to speak.\n2. Members react to ${un}'s latest messages and to each other.\n${styleRules(un)}`;
+  } else {
+    p = `[OOC — Telegram simulation. Do not continue the roleplay scene. Write the messages that ${ct.name} sends to ${un} in a Telegram chat on their phones.]\n` +
+      `${whoText(ct) ? `About ${ct.name}: ${whoText(ct)}\n` : ''}Time in the story: ${tm(now())}.\nTelegram chat with ${ct.name} (oldest first):\n${hist}\n\nRules:\n` +
+      `1. Output only what ${ct.name} types right now: ${lim} separate messages, one per line, no "Name:" prefix.\n2. Answer everything ${un} wrote since ${ct.name}'s last message, taken as a whole.\n${styleRules(un)}`;
+  }
+  return p;
+}
+function buildPostPrompt(ct, d, topic) {
+  const author = ct.owner && ct.owner !== 'u' ? (d.contacts[ct.owner]?.name || ct.name) : userName();
+  const prev = (d.threads[ct.id] || []).slice(-6).map(m => `- ${clip(m.text, 200)}`).join('\n') || '(no posts yet)';
+  const s = S();
+  return `[OOC — Telegram simulation. Do not continue the roleplay scene.]\nWrite ONE new post for the Telegram channel "${ct.name}"${ct.desc ? ` (about: ${ct.desc})` : ''}. Channel author: ${author}${ct.owner && ct.owner !== 'u' ? ` (${clip(whoText(d.contacts[ct.owner] || {}), 500)})` : ''}.\n` +
+    `${topic ? `Topic/idea: ${topic}` : 'Choose a topic that fits the current moment of the story.'}\nPrevious posts:\n${prev}\n\nRules:\n1. Output only the post text, in the channel's voice; emoji and hashtags are fine. No preface.\n2. If the post has a picture, start with a first line [photo: description of the image].\n3. ${s.lang.trim() ? 'Write in: ' + s.lang.trim() : 'Write in the same language as the roleplay.'}${s.style.trim() ? '\n4. ' + s.style.trim() : ''}`;
+}
+async function gen(prompt, post) {
+  const c = ctx();
+  let out;
+  if (S().ctxMode === 'raw') {
+    const f = c.generateRaw, full = rpContext() + prompt, sys = 'You simulate a Telegram messenger for a roleplay. Follow the output rules strictly.';
+    out = f.length >= 2 ? await f(full, null, false, false, sys) : await f({ prompt: full, systemPrompt: sys });
+  } else {
+    const f = c.generateQuietPrompt;
+    out = f.length >= 2 ? await f(prompt, false, false) : await f({ quietPrompt: prompt });
+  }
+  return String(out || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/```\w*/g, '').trim();
+}
+function parseReply(raw, ct, d) {
+  const items = [], reacts = [];
+  const members = ct.type === 'group' ? ct.members.map(id => d.contacts[id]).filter(Boolean) : [];
+  for (let line of raw.split(/\n+/)) {
+    line = line.trim(); if (!line) continue;
+    let from = ct.id, reply = false;
+    if (ct.type === 'group') {
+      const mm = line.match(/^\**([^:：\n]{1,40}?)\**\s*[:：]\s*(.*)$/);
+      const mem = mm && members.find(x => x.name.toLowerCase() === mm[1].trim().toLowerCase());
+      if (mem) { from = mem.id; line = mm[2].trim(); } else from = members[0]?.id || ct.id;
+    } else line = line.replace(new RegExp('^\\**' + ct.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\**\\s*[:：]\\s*', 'i'), '');
+    if (/^\*[^*]+\*$/.test(line)) continue;
+    if (/^\[reply\]/i.test(line)) { reply = true; line = line.replace(/^\[reply\]\s*/i, ''); }
+    line = line.replace(/^["“«](.*)["”»]$/, '$1');
+    const re = /\[(sticker|photo|voice|react):\s*([^\]]+)\]/gi;
+    let last = 0, mt, first = true;
+    const flush = txt => { txt = txt.trim(); if (txt) { items.push({ from, t: 'text', text: txt, reply: reply && first }); first = false; } };
+    while ((mt = re.exec(line))) {
+      flush(line.slice(last, mt.index)); last = re.lastIndex;
+      const k = mt[1].toLowerCase(), v = mt[2].trim();
+      if (k === 'react') reacts.push(v);
+      else if (k === 'sticker') items.push({ from, t: 'sticker', text: v });
+      else if (k === 'photo') items.push({ from, t: 'photo', desc: v, text: '' });
+      else items.push({ from, t: 'voice', text: v });
+    }
+    flush(line.slice(last));
+  }
+  return { items: items.slice(0, Math.max(S().maxMsgs * 2, 4)), reacts };
+}
+
+/* ---------- messaging core ---------- */
+function msgPreview(m) {
+  return m.t === 'sticker' ? m.text + ' Стикер' : m.t === 'photo' ? '📷 ' + (m.text || 'Фото') : m.t === 'voice' ? '🎤 Голосовое сообщение' : m.text;
+}
+function push(tid, m, opts = {}) {
+  const d = D(), ct = d.contacts[tid];
+  const arr = (d.threads[tid] = d.threads[tid] || []);
+  m.id = uid(); m.ts = m.ts || now();
+  if (ct?.type === 'channel') {
+    const subs = ct.subs || 500;
+    m.views = rnd(Math.round(subs * .15), Math.round(subs * .6));
+    m.rx = {}; ['❤️', '🔥', '👍', '😁', '🤔'].sort(() => Math.random() - .5).slice(0, rnd(1, 3)).forEach(e => m.rx[e] = rnd(1, Math.max(2, Math.round(subs / 25))));
+  }
+  arr.push(m);
+  const viewing = UI.open && UI.chat === tid;
+  if (viewing) renderMsgs(true);
+  if (opts.notify && !viewing) { d.unread[tid] = (d.unread[tid] || 0) + 1; banner(ct, m); }
+  renderList(); updateBadge(); save();
+  return m;
+}
+function markRead(tid) {
+  (D().threads[tid] || []).forEach(m => { if (m.from === 'u') m.read = true; });
+  if (UI.chat === tid) renderMsgs();
+}
+function setTyping(tid, v) { typing[tid] = v; if (UI.chat === tid) { renderMsgs(); renderHeaderStatus(); } renderList(); }
+function armAuto(tid) {
+  const s = S(); clearTimeout(timers[tid]); pending[tid] = false;
+  if (!(s.autoDelay > 0)) return;
+  pending[tid] = true;
+  timers[tid] = setTimeout(() => { pending[tid] = false; requestReply(tid); }, s.autoDelay * 1000);
+}
+async function requestReply(tid) {
+  const d = D(), ct = d.contacts[tid], key = curKey();
+  if (!ct || busy[tid] || (ct.type !== 'dm' && ct.type !== 'group')) return;
+  busy[tid] = true; clearTimeout(timers[tid]); pending[tid] = false;
+  setTimeout(() => markRead(tid), 700);
+  setTyping(tid, true);
+  try {
+    const raw = await gen(buildReplyPrompt(ct, d));
+    const { items, reacts } = parseReply(raw, ct, d);
+    if (curKey() !== key) return;
+    if (!items.length && !reacts.length) throw new Error('Пустой ответ модели');
+    markRead(tid);
+    const lastU = [...(d.threads[tid] || [])].reverse().find(m => m.from === 'u');
+    if (reacts.length && lastU) { lastU.rx = lastU.rx || {}; lastU.rx[reacts[0]] = 1; renderMsgs(); }
+    for (const it of items) {
+      if (S().typing) { setTyping(tid, true); await sleep(clamp((it.text || '').length * 28, 500, 2600)); }
+      if (curKey() !== key) return;
+      const m = { from: it.from, t: it.t, text: it.text, desc: it.desc };
+      if (it.reply && lastU) m.reply = { id: lastU.id, name: userName(), text: msgPreview(lastU) };
+      push(tid, m, { notify: true });
+      setTyping(tid, false); await sleep(160);
+    }
+  } catch (e) {
+    console.error('[tgp]', e); window.toastr?.error('Telegram Phone: ' + (e.message || e));
+  } finally { busy[tid] = false; setTyping(tid, false); }
+}
+async function generatePost(tid, topic) {
+  const d = D(), ct = d.contacts[tid], key = curKey();
+  if (!ct || busy[tid]) return;
+  busy[tid] = true; window.toastr?.info('Пишу пост…');
+  try {
+    let raw = await gen(buildPostPrompt(ct, d, topic), true);
+    if (curKey() !== key) return;
+    const m = { from: 'ch', t: 'text', text: raw };
+    const pm = raw.match(/^\[photo:\s*([^\]]+)\]\s*/i);
+    if (pm) { m.t = 'photo'; m.desc = pm[1].trim(); m.text = raw.slice(pm[0].length).trim(); }
+    if (!m.text && !m.desc) throw new Error('Пустой пост');
+    push(tid, m, { notify: ct.owner !== 'u' });
+  } catch (e) { console.error('[tgp]', e); window.toastr?.error('Telegram Phone: ' + (e.message || e)); }
+  finally { busy[tid] = false; }
+}
+
+/* ---------- inject into main RP ---------- */
+function refreshInject() {
+  try {
+    const c = ctx(), s = S();
+    if (!c.setExtensionPrompt) return;
+    if (!s.enabled || !s.inject) return c.setExtensionPrompt(MOD, '', 1, 1);
+    const d = D(), all = [];
+    for (const id of Object.keys(d.threads)) {
+      const ct = d.contacts[id]; if (!ct || ct.type === 'saved') continue;
+      d.threads[id].slice(-s.injectN).forEach(m => all.push({ m, ct }));
+    }
+    all.sort((a, b) => a.m.ts - b.m.ts);
+    const last = all.slice(-s.injectN);
+    if (!last.length) return c.setExtensionPrompt(MOD, '', 1, 1);
+    const text = `[${userName()}'s Telegram — latest messages on the phone. Characters may know about them and refer to them naturally; do not quote them back verbatim.\n` +
+      last.map(({ m, ct }) => `(${ct.name}) ${fmt(m, d, ct.name)}`).join('\n') + ']';
+    c.setExtensionPrompt(MOD, text, 1, 1, false, 0);
+  } catch (e) { console.warn('[tgp] inject', e); }
+}
+
+/* ---------- avatars & html helpers ---------- */
+const PAL = [['#ff885e', '#ff516a'], ['#ffcd6a', '#ffa85c'], ['#82b1ff', '#665fff'], ['#a0de7e', '#54cb68'], ['#53edd6', '#28c9b7'], ['#72d5fd', '#2a9ef1'], ['#e0a2f3', '#d669ed']];
+function avatar(ct, sz = 50) {
+  const base = `width:${sz}px;height:${sz}px;font-size:${Math.round(sz * .42)}px`;
+  if (ct.type === 'saved') return `<div class="tgp-av" style="${base};background:linear-gradient(#59b1ff,#2a8cf0)">${I.bookmark}</div>`;
+  const h = [...(ct.name || '?')].reduce((a, c) => a + c.charCodeAt(0), 0) % PAL.length, [a, b] = PAL[h];
+  const img = ct.avatar ? `;background-image:url('${esc(ct.avatar).replace(/'/g, '%27')}')` : '';
+  return `<div class="tgp-av" style="${base};background-color:${a}${img};--g:linear-gradient(${a},${b})">${esc([...(ct.name || '?')][0] || '?')}</div>`;
+}
+function rich(t) {
+  return esc(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>').replace(/\n/g, '<br>');
+}
+function statusText(ct) {
+  if (typing[ct.id]) return ct.type === 'group' ? 'печатают…' : 'печатает…';
+  if (ct.type === 'dm') return ct.status || 'в сети';
+  if (ct.type === 'group') return `${ct.members.length + 1} ${plural(ct.members.length + 1, ['участник', 'участника', 'участников'])}`;
+  if (ct.type === 'channel') return `${(ct.subs || 0).toLocaleString('ru-RU')} ${plural(ct.subs || 0, ['подписчик', 'подписчика', 'подписчиков'])}`;
+  return '';
+}
+
+/* ---------- DOM: skeleton ---------- */
+function buildDom() {
+  if ($('#tgp-overlay')) return;
+  const el = document.createElement('div');
+  el.id = 'tgp-overlay';
+  el.innerHTML = `<div id="tgp-phone"><div id="tgp-status"><span id="tgp-clock"></span><span class="tgp-st-r"><span class="tgp-sig"><i></i><i></i><i></i><i></i></span><span class="tgp-bat"></span><button class="tgp-x" data-act="close" title="Закрыть">${I.close}</button></span></div>
+  <div id="tgp-app"><section id="tgp-main"></section><section id="tgp-chat"></section><div id="tgp-sheet"></div></div></div>
+  <input type="file" id="tgp-file" accept="image/*" hidden>`;
+  document.body.appendChild(el);
+  const fab = document.createElement('div');
+  fab.id = 'tgp-fab'; fab.innerHTML = I.plane + '<span id="tgp-badge"></span>';
+  document.body.appendChild(fab);
+  const bn = document.createElement('div'); bn.id = 'tgp-banner'; document.body.appendChild(bn);
+  bindEvents(el, fab, bn);
+  applyLook();
+}
+function applyLook() {
+  const s = S(), o = $('#tgp-overlay'), f = $('#tgp-fab'); if (!o) return;
+  o.className = (UI.open ? 'open ' : '') + 'tgp-t-' + s.theme + (s.frame ? ' framed' : '');
+  o.style.setProperty('--wall', s.wallpaper ? `url('${s.wallpaper}')` : 'none');
+  f.style.display = s.enabled && s.showFab ? 'flex' : 'none';
+  if (s.fabX < 0) { s.fabX = innerWidth - 70; s.fabY = innerHeight - 170; }
+  f.style.left = clamp(s.fabX, 4, innerWidth - 60) + 'px'; f.style.top = clamp(s.fabY, 4, innerHeight - 60) + 'px';
+}
+function updateBadge() {
+  const n = Object.values(D().unread).reduce((a, b) => a + (b || 0), 0), b = $('#tgp-badge');
+  if (b) { b.textContent = n > 99 ? '99+' : n; b.style.display = n ? 'block' : 'none'; }
+}
+function banner(ct, m) {
+  const bn = $('#tgp-banner'); if (!bn || !ct) return;
+  const who = ct.type === 'group' ? (D().contacts[m.from]?.name || '') + ' · ' + ct.name : ct.name;
+  bn.innerHTML = `${avatar(ct, 38)}<div><b>${esc(who)}</b><span>${esc(clip(msgPreview(m), 70))}</span></div>`;
+  bn.dataset.id = ct.id; bn.classList.add('show');
+  clearTimeout(bn._t); bn._t = setTimeout(() => bn.classList.remove('show'), 4200);
+}
+function openPhone(id) {
+  if (!S().enabled) return;
+  ensureInit(); UI.open = true; applyLook(); renderMain();
+  if (id && D().contacts[id]) openChat(id); else if (UI.chat && D().contacts[UI.chat]) openChat(UI.chat); else closeChatView();
+  tickClock(); refreshInject();
+}
+function closePhone() { UI.open = false; applyLook(); closeSheet(); }
+function tickClock() { const c = $('#tgp-clock'); if (c) c.textContent = tm(now()); if (UI.open) setTimeout(tickClock, 20000); }
+
+/* ---------- main screens ---------- */
+function renderMain() {
+  const el = $('#tgp-main'); if (!el) return;
+  const t = UI.tab;
+  const title = { chats: 'Чаты', contacts: 'Контакты', settings: 'Настройки' }[t];
+  const plus = t !== 'settings' ? `<button class="tgp-ib" data-act="newmenu">${I.compose}</button>` : '<span class="tgp-ib"></span>';
+  el.innerHTML = `<header class="tgp-head"><span class="tgp-ib"></span><h1>${title}</h1>${plus}</header>
+    ${t !== 'settings' ? `<div class="tgp-search">${I.search}<input id="tgp-q" placeholder="Поиск" value="${esc(UI.search)}"></div>` : ''}
+    <div id="tgp-list" class="tgp-scroll"></div>
+    <nav class="tgp-tabs">${['contacts', 'chats', 'settings'].map(k => `<button data-act="tab" data-v="${k}" class="${t === k ? 'on' : ''}">${I[k]}<span>${{ contacts: 'Контакты', chats: 'Чаты', settings: 'Настройки' }[k]}</span></button>`).join('')}</nav>`;
+  renderList();
+}
+function renderList() {
+  const box = $('#tgp-list'); if (!box) return;
+  const d = D(), q = UI.search.toLowerCase();
+  if (UI.tab === 'settings') { box.innerHTML = settingsHTML(); return; }
+  let rows = Object.values(d.contacts).filter(ct => (UI.tab === 'contacts' ? ct.type === 'dm' : true) && ct.name.toLowerCase().includes(q));
+  const lastOf = ct => (d.threads[ct.id] || []).slice(-1)[0];
+  rows.sort((a, b) => (lastOf(b)?.ts || b.created || 0) - (lastOf(a)?.ts || a.created || 0));
+  if (!rows.length) { box.innerHTML = `<div class="tgp-empty">${UI.tab === 'contacts' ? 'Контактов пока нет' : 'Чатов пока нет'}<br><button class="tgp-link" data-act="newmenu">Создать</button></div>`; return; }
+  box.innerHTML = rows.map(ct => {
+    const l = lastOf(ct), un = d.unread[ct.id] || 0;
+    let prev;
+    if (UI.tab === 'contacts') prev = esc(ct.status || 'в сети');
+    else if (typing[ct.id]) prev = `<span class="acc">${ct.type === 'group' ? 'печатают…' : 'печатает…'}</span>`;
+    else if (!l) prev = 'Нет сообщений';
+    else prev = (l.from === 'u' ? '<span class="acc">Вы: </span>' : ct.type === 'group' ? esc((d.contacts[l.from]?.name || '') + ': ') : '') + esc(clip(msgPreview(l), 60));
+    return `<div class="tgp-item" data-act="open" data-id="${ct.id}">${avatar(ct)}<div class="tgp-it-b"><div class="tgp-it-top"><span class="tgp-it-name">${ct.type === 'channel' ? '📢 ' : ct.type === 'group' ? '👥 ' : ''}${esc(ct.name)}</span><span class="tgp-it-time">${l ? tm(l.ts) : ''}</span></div><div class="tgp-it-bot"><span class="tgp-it-last">${prev}</span>${un ? `<span class="tgp-unread">${un}</span>` : ''}</div></div></div>`;
+  }).join('');
+}
+
+/* ---------- chat screen ---------- */
+function closeChatView() { UI.chat = null; $('#tgp-chat')?.classList.remove('on'); $('#tgp-main')?.classList.remove('away'); renderList(); }
+function openChat(id) {
+  const d = D(), ct = d.contacts[id]; if (!ct) return;
+  UI.chat = id; UI.replyTo = null; UI.editing = null; d.unread[id] = 0;
+  const own = ct.type !== 'channel' || ct.owner === 'u';
+  $('#tgp-chat').innerHTML = `<header class="tgp-chead"><button class="tgp-ib" data-act="back">${I.back}</button>
+    <div class="tgp-ct" data-act="editct">${avatar(ct, 38)}<div><div class="tgp-ct-n">${esc(ct.name)}</div><div class="tgp-ct-s" id="tgp-hs"></div></div></div>
+    <button class="tgp-ib" data-act="chatmenu">${I.dots}</button></header>
+    <div id="tgp-msgs" class="tgp-scroll"></div><div id="tgp-reply" hidden></div>
+    ${own ? `<footer class="tgp-comp"><button class="tgp-ib" data-act="attach">${I.clip}</button><textarea id="tgp-input" rows="1" placeholder="${ct.type === 'channel' ? 'Опубликовать…' : 'Сообщение'}"></textarea><button class="tgp-ib" data-act="emoji">${I.smile}</button><button class="tgp-ib tgp-go" id="tgp-go" data-act="go">${I.spark}</button></footer>`
+      : `<footer class="tgp-comp bar"><button class="tgp-btn" data-act="newpost">✨ Новый пост от ИИ</button></footer>`}
+    <div id="tgp-emoji" hidden></div>`;
+  $('#tgp-chat').classList.add('on'); $('#tgp-main').classList.add('away');
+  renderHeaderStatus(); renderMsgs(true); updateBadge(); renderList();
+}
+function renderHeaderStatus() { const h = $('#tgp-hs'), ct = D().contacts[UI.chat]; if (h && ct) { h.textContent = statusText(ct); h.classList.toggle('acc', !!typing[ct.id]); } }
+const sameRun = (a, b) => a && b && a.from === b.from && Math.abs(b.ts - a.ts) < 300000 && a.t !== 'sys';
+function bars(id) { let h = 7; for (const c of id) h = (h * 31 + c.charCodeAt(0)) % 997; return Array.from({ length: 24 }, (_, i) => 4 + ((h * (i + 3) * 7) % 15)).map(v => `<i style="height:${v}px"></i>`).join(''); }
+function rxHTML(m, ch) {
+  const all = { ...(m.rx || {}) }; if (m.mine) all[m.mine] = (all[m.mine] || 0) + 1;
+  const ks = Object.keys(all); if (!ks.length) return '';
+  return `<div class="tgp-rx">${ks.map(e => `<span class="${m.mine === e ? 'me' : ''}" data-act="react" data-id="${m.id}" data-e="${e}">${e}${all[e] > 1 || ch ? ' ' + all[e] : ''}</span>`).join('')}</div>`;
+}
+function msgHTML(m, p, n, ct, d) {
+  const out = m.from === 'u', ch = ct.type === 'channel', first = !sameRun(p, m) || ch, last = !sameRun(m, n) || ch;
+  const meta = `<span class="tgp-meta">${ch ? I.eye + ' ' + (m.views || 0).toLocaleString('ru-RU') + ' · ' : ''}${m.edited ? 'изм. ' : ''}${tm(m.ts)}${out ? `<b class="tgp-ck ${m.read ? 'rd' : ''}">${m.read ? I.dcheck : I.check}</b>` : ''}</span>`;
+  let body = '';
+  if (m.reply) body += `<div class="tgp-quote" data-act="jump" data-id="${m.reply.id}"><b>${esc(m.reply.name)}</b><span>${esc(clip(m.reply.text, 70))}</span></div>`;
+  if (m.t === 'sticker') return `<div class="tgp-row ${out ? 'out' : 'in'} stk ${first ? 'first' : ''} ${last ? 'last' : ''}" data-id="${m.id}"><div class="tgp-bubble"><div class="tgp-sticker">${esc(m.text)}</div>${meta}${rxHTML(m, ch)}</div></div>`;
+  if (m.t === 'photo') body += `<div class="tgp-photo">${m.url ? `<img src="${esc(m.url)}" data-act="zoom">` : `<div class="ph">📷<span>${esc(m.desc)}</span></div>`}</div>`;
+  if (m.t === 'voice') {
+    const open = UI.voice[m.id];
+    body += `<div class="tgp-voice" data-act="voice" data-id="${m.id}"><span class="pl">${I.play}</span><span class="wv">${bars(m.id)}</span><span class="du">0:${String(clamp(Math.round(m.text.length / 14), 2, 59)).padStart(2, '0')}</span></div>${open ? `<div class="tgp-vtxt">${esc(m.text)}</div>` : ''}`;
+  } else if (m.text) body += `<span class="tgp-tx">${rich(m.text)}</span>`;
+  const name = !out && first && ct.type === 'group' ? `<div class="tgp-name" style="color:${PAL[[...(d.contacts[m.from]?.name || '?')].reduce((a, c) => a + c.charCodeAt(0), 0) % PAL.length][0]}">${esc(d.contacts[m.from]?.name || '')}</div>` : '';
+  const av = ct.type === 'group' && !out ? (last ? avatar(d.contacts[m.from] || { name: '?' }, 30) : '<div class="tgp-av-sp"></div>') : '';
+  const chHead = ch ? `<div class="tgp-name" style="color:var(--acc)">${esc(ct.name)}</div>` : '';
+  return `<div class="tgp-row ${ch ? 'ch' : out ? 'out' : 'in'} ${first ? 'first' : ''} ${last ? 'last' : ''}" data-id="${m.id}">${av}<div class="tgp-bubble">${chHead}${name}${body}${meta}${rxHTML(m, ch)}</div></div>`;
+}
+function renderMsgs(bottom) {
+  const box = $('#tgp-msgs'), d = D(), ct = d.contacts[UI.chat]; if (!box || !ct) return;
+  const near = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
+  const arr = d.threads[ct.id] || [], start = Math.max(0, arr.length - 200);
+  let html = '', ld = '';
+  if (!arr.length) html = `<div class="tgp-empty">${ct.type === 'channel' ? 'В канале пока нет постов' : 'Сообщений пока нет'}</div>`;
+  for (let i = start; i < arr.length; i++) {
+    const dl = dayLabel(arr[i].ts);
+    if (dl !== ld) { html += `<div class="tgp-day"><span>${dl}</span></div>`; ld = dl; }
+    html += msgHTML(arr[i], arr[i - 1], arr[i + 1], ct, d);
+  }
+  if (typing[ct.id] && S().typing !== undefined) html += `<div class="tgp-row in first last"><div class="tgp-bubble tgp-typing"><i></i><i></i><i></i></div></div>`;
+  box.innerHTML = html;
+  if (bottom || near) box.scrollTop = box.scrollHeight;
+}
+function updateGo() {
+  const ta = $('#tgp-input'), go = $('#tgp-go'); if (!ta || !go) return;
+  const has = !!ta.value.trim(), ct = D().contacts[UI.chat];
+  go.innerHTML = has ? I.send : I.spark; go.classList.toggle('has', has);
+  go.title = has ? 'Отправить' : ct?.type === 'channel' ? 'Сгенерировать пост' : 'Получить ответ';
+  ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 120) + 'px';
+}
+function renderReplyBar() {
+  const b = $('#tgp-reply'); if (!b) return;
+  const r = UI.replyTo, e = UI.editing;
+  b.hidden = !(r || e);
+  if (r || e) b.innerHTML = `<div class="bar-l"></div><div class="bar-t"><b>${e ? 'Редактирование' : 'Ответ ' + esc(r.name)}</b><span>${esc(clip(e ? e.text : r.text, 80))}</span></div><button class="tgp-ib" data-act="replyclear">${I.close}</button>`;
+}
+function sendText() {
+  const ta = $('#tgp-input'), d = D(), ct = d.contacts[UI.chat]; if (!ta || !ct) return;
+  const txt = ta.value.trim(); if (!txt) return;
+  if (UI.editing) { const m = (d.threads[ct.id] || []).find(x => x.id === UI.editing.id); if (m) { m.text = txt; m.edited = true; } UI.editing = null; renderMsgs(); save(); }
+  else {
+    const m = { t: 'text', text: txt, from: ct.type === 'channel' ? 'ch' : 'u' };
+    if (UI.replyTo) m.reply = UI.replyTo;
+    push(ct.id, m);
+    if (ct.type === 'dm' || ct.type === 'group') armAuto(ct.id);
+  }
+  UI.replyTo = null; ta.value = ''; renderReplyBar(); updateGo(); ta.focus();
+}
+function goAction() {
+  const ta = $('#tgp-input'), ct = D().contacts[UI.chat]; if (!ct) return;
+  if (ta && ta.value.trim()) return sendText();
+  if (ct.type === 'channel') return askTopic();
+  if (ct.type === 'saved') return;
+  requestReply(ct.id);
+}
+function askTopic() {
+  const ct = D().contacts[UI.chat];
+  sheet({ title: 'Новый пост', html: `<div class="tgp-fld"><label>Тема или идея (необязательно)</label><textarea id="f-topic" rows="3" placeholder="О чём написать?"></textarea></div>`,
+    actions: [{ label: 'Сгенерировать', cls: 'pri', fn: sh => { generatePost(ct.id, $('#f-topic', sh).value.trim()); } }, { label: 'Отмена' }] });
+}
+
+/* ---------- sheets ---------- */
+function sheet({ title, html = '', actions = [], menu = false }) {
+  const sh = $('#tgp-sheet'); SHEET = actions; SID++; sh.className = 'on';
+  sh.innerHTML = `<div class="tgp-shbg" data-act="sheetclose"></div><div class="tgp-card"><div class="tgp-grab"></div>${title ? `<div class="tgp-sh-t">${esc(title)}</div>` : ''}<div class="tgp-sh-b">${html}</div>
+    <div class="tgp-sh-a ${menu ? 'menu' : ''}">${actions.map((a, i) => `<button class="tgp-btn ${a.cls || ''}" data-sa="${i}">${esc(a.label)}</button>`).join('')}</div></div>`;
+}
+function closeSheet() { const sh = $('#tgp-sheet'); if (sh) { sh.className = ''; sh.innerHTML = ''; } SHEET = []; }
+function menuSheet(items) { sheet({ menu: true, actions: [...items, { label: 'Отмена', cls: 'cancel' }] }); }
+
+function msgMenu(mid) {
+  const d = D(), ct = d.contacts[UI.chat], m = (d.threads[ct.id] || []).find(x => x.id === mid); if (!m) return;
+  const rx = ['👍', '❤️', '😂', '😮', '😢', '🔥'];
+  sheet({ html: `<div class="tgp-rxbar">${rx.map(e => `<button data-act="react" data-id="${mid}" data-e="${e}">${e}</button>`).join('')}</div>`, menu: true, actions: [
+    ...(ct.type !== 'channel' ? [{ label: 'Ответить', fn: () => { UI.replyTo = { id: m.id, name: m.from === 'u' ? userName() : (d.contacts[m.from]?.name || ct.name), text: msgPreview(m) }; UI.editing = null; renderReplyBar(); $('#tgp-input')?.focus(); } }] : []),
+    { label: 'Копировать', fn: () => navigator.clipboard?.writeText(m.text || m.desc || '') },
+    ...((m.from === 'u' || ct.type === 'channel') && m.t === 'text' ? [{ label: 'Изменить', fn: () => { UI.editing = m; UI.replyTo = null; renderReplyBar(); const ta = $('#tgp-input'); if (ta) { ta.value = m.text; updateGo(); ta.focus(); } } }] : []),
+    { label: 'Удалить', cls: 'danger', fn: () => { d.threads[ct.id] = d.threads[ct.id].filter(x => x.id !== mid); renderMsgs(); renderList(); save(); } },
+    { label: 'Отмена', cls: 'cancel' }] });
+}
+function react(mid, e) {
+  const d = D(), arr = d.threads[UI.chat] || [], m = arr.find(x => x.id === mid); if (!m) return;
+  m.mine = m.mine === e ? null : e; closeSheet(); renderMsgs(); save();
+}
+function chatMenu() {
+  const d = D(), ct = d.contacts[UI.chat], id = ct.id;
+  const it = [];
+  if (ct.type === 'dm' || ct.type === 'group') { it.push({ label: '✨ Запросить ответ', fn: () => requestReply(id) }); it.push({ label: '🔄 Перегенерировать ответ', fn: () => { const a = d.threads[id]; while (a.length && a[a.length - 1].from !== 'u') a.pop(); renderMsgs(); requestReply(id); } }); }
+  if (ct.type === 'channel') it.push({ label: '✨ Сгенерировать пост', fn: () => askTopic() });
+  if (ct.type !== 'saved') it.push({ label: 'Редактировать', fn: () => formSheet(ct.type, ct) });
+  it.push({ label: 'Очистить историю', cls: 'danger', fn: () => { d.threads[id] = []; renderMsgs(); renderList(); save(); } });
+  if (ct.type !== 'saved') it.push({ label: 'Удалить чат', cls: 'danger', fn: () => delContact(id) });
+  menuSheet(it);
+}
+function delContact(id) {
+  const d = D(); delete d.contacts[id]; delete d.threads[id]; delete d.unread[id];
+  Object.values(d.contacts).forEach(c => { if (c.type === 'group') c.members = c.members.filter(x => x !== id); });
+  closeChatView(); renderList(); updateBadge(); save();
+}
+
+/* ---------- images ---------- */
+function pickImage(cb) { FILECB = cb; const f = $('#tgp-file'); f.value = ''; f.click(); }
+function resizeImg(file, max, q = .82) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onload = () => { const im = new Image(); im.onload = () => {
+      const k = Math.min(1, max / Math.max(im.width, im.height)), cv = document.createElement('canvas');
+      cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
+      cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); res(cv.toDataURL('image/jpeg', q)); }; im.onerror = rej; im.src = r.result; };
+    r.onerror = rej; r.readAsDataURL(file);
+  });
+}
+async function uploadImg(dataUrl, tag) {
+  try {
+    const c = ctx(), r = await fetch('/api/files/upload', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ name: `tgp_${tag}_${Date.now()}.jpg`, data: dataUrl.split(',')[1] }) });
+    if (r.ok) { const j = await r.json(); if (j.path) return /^(https?:|\/)/.test(j.path) ? j.path : '/' + j.path; }
+  } catch (e) { console.warn('[tgp] upload', e); }
+  return dataUrl;
+}
+function attachPhoto() {
+  pickImage(async file => {
+    const url = await resizeImg(file, 1024);
+    sheet({ title: 'Отправить фото', html: `<img class="tgp-prev" src="${url}"><div class="tgp-fld"><label>Подпись (её увидит персонаж — опишите, что на фото)</label><textarea id="f-cap" rows="2"></textarea></div>`,
+      actions: [{ label: 'Отправить', cls: 'pri', fn: async sh => {
+        const cap = $('#f-cap', sh).value.trim(), ct = D().contacts[UI.chat], path = await uploadImg(url, 'ph');
+        push(ct.id, { from: ct.type === 'channel' ? 'ch' : 'u', t: 'photo', url: path, text: cap, desc: cap || 'фото от пользователя' });
+        if (ct.type === 'dm' || ct.type === 'group') armAuto(ct.id);
+      } }, { label: 'Отмена' }] });
+  });
+}
+function emojiPanel() {
+  const p = $('#tgp-emoji'); if (!p) return;
+  if (!p.hidden) { p.hidden = true; return; }
+  const E = '😀😂🥹😍🥰😘😎🤔😏😢😭😡🥺😴🤗🙄😱🤝👍👎👏🙏💪🔥❤️💔💋✨🎉🌹🍷☕🌙⭐🐱🐶👀💀🫶😌😤🥲😬'.match(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu) || [];
+  p.innerHTML = `<div class="hint">Нажмите — отправить стикером · зажмите — вставить в текст</div><div class="grid">${E.map(e => `<button data-act="stk" data-e="${e}">${e}</button>`).join('')}</div>`; p.hidden = false;
+}
+
+/* ---------- forms ---------- */
+function formSheet(type, ct) {
+  const d = D(), edit = !!ct;
+  const f = Object.assign({ avatar: '', name: '', bio: '', desc: '', members: [], owner: 'u', subs: rnd(800, 5000), status: 'в сети', charAvatar: '' }, ct || {});
+  TMP = { avatar: f.avatar };
+  const dms = Object.values(d.contacts).filter(c => c.type === 'dm');
+  const chars = (ctx().characters || []).slice(0, 400);
+  const fld = (l, h) => `<div class="tgp-fld"><label>${l}</label>${h}</div>`;
+  let h = `<div class="tgp-avrow"><div id="tgp-avprev">${avatar({ ...f, name: f.name || '?', type: 'x' }, 64)}</div><button class="tgp-link" data-act="pickav">Выбрать фото</button></div>` +
+    fld('Название', `<input id="f-name" value="${esc(f.name)}" placeholder="${type === 'dm' ? 'Имя' : 'Название'}">`);
+  if (type === 'dm') h += fld('Кто это и как пишет (для ИИ)', `<textarea id="f-bio" rows="4" placeholder="Описание, стиль переписки…">${esc(f.bio)}</textarea>`) +
+    fld('Карточка персонажа из ST', `<select id="f-char"><option value="">— нет —</option>${chars.map(c => `<option value="${esc(c.avatar)}" ${c.avatar === f.charAvatar ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`) +
+    fld('Статус', `<input id="f-status" value="${esc(f.status)}">`);
+  if (type === 'group') h += fld('Участники', dms.length ? dms.map(c => `<label class="tgp-chk"><input type="checkbox" class="f-mem" value="${c.id}" ${f.members.includes(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') : '<small>Сначала создайте контакты</small>');
+  if (type === 'channel') h += fld('Описание', `<textarea id="f-desc" rows="3" placeholder="О чём канал">${esc(f.desc)}</textarea>`) +
+    fld('Автор', `<select id="f-owner"><option value="u">Я (публикую сам)</option>${dms.map(c => `<option value="${c.id}" ${f.owner === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`) +
+    fld('Подписчиков', `<input id="f-subs" type="number" min="0" value="${f.subs}">`);
+  sheet({ title: (edit ? 'Изменить ' : 'Новый ') + { dm: 'контакт', group: 'группу', channel: 'канал' }[type], html: h, actions: [
+    { label: edit ? 'Сохранить' : 'Создать', cls: 'pri', fn: sh => {
+      const name = $('#f-name', sh).value.trim(); if (!name) { window.toastr?.warning('Введите название'); return false; }
+      const id = edit ? ct.id : uid(), o = Object.assign(ct || { id, type, created: now() }, { name, avatar: TMP.avatar });
+      if (type === 'dm') { o.bio = $('#f-bio', sh).value.trim(); o.status = $('#f-status', sh).value.trim() || 'в сети'; o.charAvatar = $('#f-char', sh).value;
+        if (o.charAvatar && !o.avatar) o.avatar = '/thumbnail?type=avatar&file=' + encodeURIComponent(o.charAvatar); }
+      if (type === 'group') o.members = [...sh.querySelectorAll('.f-mem:checked')].map(x => x.value);
+      if (type === 'group' && !o.members.length) { window.toastr?.warning('Выберите участников'); return false; }
+      if (type === 'channel') { o.desc = $('#f-desc', sh).value.trim(); o.owner = $('#f-owner', sh).value; o.subs = Number($('#f-subs', sh).value) || 0; }
+      d.contacts[id] = o; d.threads[id] = d.threads[id] || []; save(); renderList();
+      if (edit && UI.chat === id) openChat(id); else if (!edit) openChat(id);
+    } }, ...(edit ? [{ label: 'Удалить', cls: 'danger', fn: () => delContact(ct.id) }] : []), { label: 'Отмена' }] });
+}
+function newMenu() { menuSheet([{ label: '👤 Новый контакт', fn: () => formSheet('dm') }, { label: '👥 Новая группа', fn: () => formSheet('group') }, { label: '📢 Новый канал', fn: () => formSheet('channel') }]); }
+
+/* ---------- settings tab ---------- */
+function settingsHTML() {
+  const s = S(), sel = (k, o) => `<select data-set="${k}">${o.map(([v, l]) => `<option value="${v}" ${s[k] === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const chk = k => `<input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}>`, num = (k, a, b) => `<input type="number" data-set="${k}" min="${a}" max="${b}" value="${s[k]}">`;
+  const r = (l, c, sub) => `<div class="tgp-sr"><div><b>${l}</b>${sub ? `<small>${sub}</small>` : ''}</div>${c}</div>`;
+  return `<div class="tgp-sg">Оформление</div>
+    ${r('Тема', sel('theme', [['night', 'Ночная синяя'], ['graphite', 'Графит'], ['light', 'Светлая']]))}
+    ${r('Обои чата', `<span><button class="tgp-link" data-act="wall">Загрузить</button> <button class="tgp-link" data-act="wallclear">Сброс</button></span>`)}
+    ${r('Рамка телефона (ПК)', chk('frame'))}${r('Плавающая кнопка', chk('showFab'))}
+    <div class="tgp-sg">Ответы персонажей</div>
+    ${r('Автоответ через, сек', num('autoDelay', 0, 120), '0 — только по кнопке ✨. Пока пишете, таймер ждёт')}
+    ${r('Сообщений в ответе: от', num('minMsgs', 1, 10))}${r('до', num('maxMsgs', 1, 12))}
+    ${r('Эффект «печатает…»', chk('typing'))}
+    ${r('Контекст', sel('ctxMode', [['quiet', 'Карточка + чат ST'], ['raw', 'Только карточка и хвост RP']]), 'Второй вариант не тянет стиль основного промпта')}
+    ${r('Язык сообщений', `<input data-set="lang" value="${esc(s.lang)}" placeholder="как в RP">`)}
+    <div class="tgp-fld pad"><label>Доп. инструкция по стилю</label><textarea data-set="style" rows="3" placeholder="например: пишут без заглавных букв, редко ставят точки">${esc(s.style)}</textarea></div>
+    <div class="tgp-sg">Связь с ролевой</div>
+    ${r('Передавать переписку в RP', chk('inject'), 'Последние сообщения видны основному чату')}${r('Сколько сообщений', num('injectN', 1, 30))}
+    ${r('Время в сюжете', `<input type="time" id="tgp-clk" value="${tm(now())}"> <button class="tgp-link" data-act="clkreset">Реальное</button>`)}
+    ${r('Хранение', sel('scope', [['chat', 'Отдельно для каждого чата ST'], ['global', 'Общее для всех']]))}
+    <div class="tgp-sg">Данные</div>
+    <div class="tgp-sr"><button class="tgp-link" data-act="export">Экспорт</button><button class="tgp-link" data-act="import">Импорт</button><button class="tgp-link dng" data-act="wipe">Стереть всё</button></div><div style="height:30px"></div>`;
+}
+function setField(el) {
+  const k = el.dataset.set; if (!k) return;
+  const v = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value) : el.value;
+  S()[k] = v; saveS(); applyLook();
+  if (k === 'scope') { ensureInit(); closeChatView(); renderMain(); refreshInject(); }
+  if (k === 'inject' || k === 'injectN') refreshInject();
+}
+function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+
+/* ---------- events ---------- */
+function act(name, el, ev) {
+  const id = el.dataset.id, v = el.dataset.v;
+  switch (name) {
+    case 'close': return closePhone();
+    case 'tab': UI.tab = v; UI.search = ''; return renderMain();
+    case 'open': return openChat(id);
+    case 'back': return closeChatView();
+    case 'newmenu': return newMenu();
+    case 'chatmenu': return chatMenu();
+    case 'editct': { const ct = D().contacts[UI.chat]; if (ct && ct.type !== 'saved') formSheet(ct.type, ct); return; }
+    case 'go': return goAction();
+    case 'newpost': return askTopic();
+    case 'attach': return attachPhoto();
+    case 'emoji': return emojiPanel();
+    case 'stk': { const ct = D().contacts[UI.chat]; push(ct.id, { from: ct.type === 'channel' ? 'ch' : 'u', t: 'sticker', text: el.dataset.e }); if (ct.type === 'dm' || ct.type === 'group') armAuto(ct.id); return; }
+    case 'replyclear': UI.replyTo = null; UI.editing = null; renderReplyBar(); { const ta = $('#tgp-input'); if (ta) { ta.value = ''; updateGo(); } } return;
+    case 'react': return react(id, el.dataset.e);
+    case 'voice': UI.voice[id] = !UI.voice[id]; return renderMsgs();
+    case 'jump': { const t = $(`.tgp-row[data-id="${id}"]`); if (t) { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1200); } return; }
+    case 'zoom': return sheet({ html: `<img class="tgp-prev" src="${esc(el.getAttribute('src'))}">`, actions: [{ label: 'Закрыть' }] });
+    case 'sheetclose': return closeSheet();
+    case 'pickav': return pickImage(async f => { TMP.avatar = await uploadImg(await resizeImg(f, 256), 'av'); $('#tgp-avprev').innerHTML = avatar({ name: $('#f-name')?.value || '?', avatar: TMP.avatar, type: 'x' }, 64); });
+    case 'wall': return pickImage(async f => { S().wallpaper = await uploadImg(await resizeImg(f, 1600, .8), 'wall'); saveS(); applyLook(); });
+    case 'wallclear': S().wallpaper = ''; saveS(); return applyLook();
+    case 'clkreset': S().offset = 0; saveS(); return renderList();
+    case 'export': return download('tg-phone-data.json', JSON.stringify(D(), null, 1));
+    case 'import': return importData();
+    case 'wipe': return sheet({ title: 'Стереть все чаты телефона?', actions: [{ label: 'Стереть', cls: 'danger', fn: () => { const h = holder(); delete h.obj[h.key]; ensureInit(); closeChatView(); renderMain(); updateBadge(); save(); } }, { label: 'Отмена' }] });
+  }
+}
+function bindEvents(el, fab, bn) {
+  el.addEventListener('click', ev => {
+    if (ev.target === el) return closePhone();
+    const sa = ev.target.closest('[data-sa]');
+    if (sa) { const a = SHEET[+sa.dataset.sa], id0 = SID; Promise.resolve(a?.fn?.($('#tgp-sheet .tgp-card'))).then(r => { if (r !== false && SID === id0) closeSheet(); }); return; }
+    const t = ev.target.closest('[data-act]'); if (t) act(t.dataset.act, t, ev);
+  });
+  el.addEventListener('input', ev => {
+    const t = ev.target;
+    if (t.id === 'tgp-input') { updateGo(); if (UI.chat && pending[UI.chat] && t.value.trim()) armAuto(UI.chat); }
+    else if (t.id === 'tgp-q') { UI.search = t.value; renderList(); }
+  });
+  el.addEventListener('change', ev => {
+    const t = ev.target;
+    if (t.dataset.set) setField(t);
+    else if (t.id === 'tgp-clk' && t.value) { const [h, m] = t.value.split(':').map(Number), n = new Date(), g = new Date(n); g.setHours(h, m, 0, 0); S().offset = g - n; saveS(); tickClock(); }
+    else if (t.id === 'tgp-file' && t.files[0]) { const cb = FILECB; FILECB = null; cb?.(t.files[0]); }
+  });
+  el.addEventListener('keydown', ev => {
+    if (ev.target.id === 'tgp-input' && ev.key === 'Enter' && !ev.shiftKey && !matchMedia('(pointer: coarse)').matches) { ev.preventDefault(); sendText(); }
+  });
+  let lp, moved;
+  el.addEventListener('pointerdown', ev => {
+    const r = ev.target.closest('.tgp-row'); if (!r) return; moved = false;
+    lp = setTimeout(() => { if (!moved) msgMenu(r.dataset.id); }, 450);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(e => el.addEventListener(e, () => clearTimeout(lp)));
+  el.addEventListener('pointermove', () => { moved = true; });
+  el.addEventListener('contextmenu', ev => { const r = ev.target.closest('.tgp-row'); if (r) { ev.preventDefault(); msgMenu(r.dataset.id); } });
+  el.addEventListener('dblclick', ev => { const r = ev.target.closest('.tgp-row'); if (r) react(r.dataset.id, '❤️'); });
+  document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && UI.open) { if ($('#tgp-sheet.on')) closeSheet(); else closePhone(); } });
+  bn.addEventListener('click', () => { bn.classList.remove('show'); openPhone(bn.dataset.id); });
+  let sx, sy, ox, oy, drag;
+  fab.addEventListener('pointerdown', ev => { fab.setPointerCapture(ev.pointerId); sx = ev.clientX; sy = ev.clientY; ox = fab.offsetLeft; oy = fab.offsetTop; drag = false; });
+  fab.addEventListener('pointermove', ev => {
+    if (!fab.hasPointerCapture(ev.pointerId)) return;
+    if (Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 8) drag = true;
+    if (drag) { fab.style.left = clamp(ox + ev.clientX - sx, 4, innerWidth - 60) + 'px'; fab.style.top = clamp(oy + ev.clientY - sy, 4, innerHeight - 60) + 'px'; }
+  });
+  fab.addEventListener('pointerup', ev => {
+    if (drag) { S().fabX = fab.offsetLeft; S().fabY = fab.offsetTop; saveS(); } else if (UI.open) closePhone(); else openPhone();
+  });
+  addEventListener('resize', applyLook);
+}
+// импорт JSON — отдельным input, чтобы не путать с картинками
+function importData() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = 'application/json';
+  i.onchange = async () => { try { const j = JSON.parse(await i.files[0].text()); if (!j.contacts) throw 0; const h = holder(); h.obj[h.key] = j; closeChatView(); renderMain(); updateBadge(); save(); } catch { window.toastr?.error('Не удалось прочитать файл'); } };
+  i.click();
+}
+
+/* ---------- ST settings panel & boot ---------- */
+function mountPanel(tries = 0) {
+  const host = $('#extensions_settings2') || $('#extensions_settings');
+  if (!host) return tries < 40 ? setTimeout(() => mountPanel(tries + 1), 1000) : 0;
+  if ($('#tgp_ext')) return;
+  const w = document.createElement('div'); w.id = 'tgp_ext'; w.className = 'extension_container';
+  w.innerHTML = `<div class="inline-drawer"><div class="inline-drawer-toggle inline-drawer-header"><b>Telegram Phone</b><div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div></div>
+    <div class="inline-drawer-content"><label class="checkbox_label"><input type="checkbox" id="tgp_enabled"><span>Включено</span></label>
+    <div class="menu_button" id="tgp_open">Открыть телефон</div><small>Остальные настройки — внутри телефона, вкладка «Настройки».</small></div></div>`;
+  host.appendChild(w);
+  const cb = $('#tgp_enabled'); cb.checked = S().enabled;
+  cb.onchange = () => { S().enabled = cb.checked; saveS(); if (!cb.checked) closePhone(); applyLook(); refreshInject(); };
+  $('#tgp_open').onclick = () => openPhone();
+}
+function onChat() {
+  try { ensureInit(); } catch (e) { console.warn(e); }
+  for (const k in typing) delete typing[k];
+  UI.chat = null; $('#tgp-chat')?.classList.remove('on'); $('#tgp-main')?.classList.remove('away');
+  if (UI.open) renderMain(); updateBadge(); refreshInject();
+}
+function boot() {
+  if (!window.SillyTavern?.getContext) return setTimeout(boot, 500);
+  buildDom(); mountPanel(); ensureInit(); updateBadge(); refreshInject();
+  const c = ctx();
+  c.eventSource?.on(c.eventTypes.CHAT_CHANGED, onChat);
+  window.tgPhone = { open: openPhone, close: closePhone, importData };
+}
+boot();
+})();
