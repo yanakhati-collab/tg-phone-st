@@ -122,7 +122,7 @@ function fmt(m, d, chName) {
   const who = m.from === 'u' ? userName() : m.from === 'ch' ? chName : (d.contacts[m.from]?.name || '?');
   let b;
   switch (m.t) {
-    case 'sticker': b = `[sticker ${m.text}]`; break;
+    case 'sticker': b = m.url ? `[sticker "${m.text}"${m.desc ? ': ' + clip(m.desc, 300) : ''}]` : `[sticker ${m.text}]`; break;
     case 'photo': b = `[photo: ${m.desc || 'image'}]${m.text ? ' ' + m.text : ''}`; break;
     case 'voice': b = `[voice message: "${m.text}"]`; break;
     default: b = m.text;
@@ -145,7 +145,7 @@ function styleRules(un) {
     `React to emoji, stickers and reactions from ${un} according to their meaning and the character's attitude (a 👎, 🖕 or 😡 can offend or irritate, ❤️ or 😘 can please or embarrass, 😂 can amuse); do not ignore them.`,
     'Plain chat text only: no narration, no *actions*, no quotation marks around messages, no timestamps.',
     'Texting style that fits the character; short lines are fine. Do not repeat earlier messages.',
-    ...(S().stickers.length ? [`Custom meme stickers you may send with [sticker: exact name] (use sparingly, only when it fits): ${S().stickers.slice(0, 40).map(x => x.name).join(', ')}.`] : []),
+    ...(S().stickers.length ? [`Custom meme stickers you may send with [sticker: exact name] (use sparingly, only when it fits): ${S().stickers.slice(0, 40).map(x => x.desc ? `"${x.name}" (${clip(x.desc, 140)})` : `"${x.name}"`).join('; ')}.`] : []),
     `Optional tags, each in its own line or at the end of a line: [sticker: emoji], [photo: description of the image], [voice: spoken words], [react: emoji] (a reaction to ${un}'s last message, not a message), [reply] at the line start to quote ${un}'s last message.`,
     s.lang.trim() ? `Write in: ${s.lang.trim()}.` : 'Write in the same language as the roleplay.',
     s.style.trim()
@@ -178,13 +178,13 @@ function buildPostPrompt(ct, d, topic) {
 }
 async function describeImage(dataUrl, short) {
   const c = ctx(), s = S();
-  const q = short ? 'Give a very short title (3-7 words) for this image or meme, so it can be picked by name. Output only the title.'
+  const q = short ? 'This image will be saved as a chat sticker or meme. Reply in exactly two lines. Line 1: a short title (2-6 words) to pick it by name. Line 2: a description in 1-3 sentences: what is shown, ALL text on it quoted exactly, and what the meme means or when people send it. Factual; do not guess who real people are. No other text.'
     : 'This image was sent in a chat. Describe it precisely, so that someone who cannot see it understands it fully. Cover: what is shown (people, characters, animals, objects; their appearance, clothing, pose, facial expression), the setting and the style (photo, drawing, anime, screenshot, meme template), colors and mood, and ALL text on the image, quoted exactly. If it is a meme or a joke, add one sentence on what it means. 3-6 sentences, factual; do not guess who real people are. Output only the description.';
   const pid = s.visionProfile || s.profile, prof = pid ? profiles().find(p => p.id === pid) : null;
   let out;
   if (prof) {
     const R = c.ConnectionManagerRequestService; if (!R) throw new Error('В этой версии ST нет API профилей подключения');
-    const r = await R.sendRequest(prof.id, [{ role: 'user', content: [{ type: 'text', text: q }, { type: 'image_url', image_url: { url: dataUrl } }] }], short ? 120 : 500);
+    const r = await R.sendRequest(prof.id, [{ role: 'user', content: [{ type: 'text', text: q }, { type: 'image_url', image_url: { url: dataUrl } }] }], short ? 300 : 500);
     out = typeof r === 'string' ? r : r?.content;
   } else {
     const f = c.generateQuietPrompt;
@@ -239,7 +239,7 @@ function parseReply(raw, ct, d) {
       flush(line.slice(last, mt.index)); last = re.lastIndex;
       const k = mt[1].toLowerCase(), v = mt[2].trim();
       if (k === 'react') reacts.push(v);
-      else if (k === 'sticker') { const cs = findSticker(v); items.push({ from, t: 'sticker', text: cs ? cs.name : v, url: cs?.url }); }
+      else if (k === 'sticker') { const cs = findSticker(v); items.push({ from, t: 'sticker', text: cs ? cs.name : v, url: cs?.url, desc: cs?.desc }); }
       else if (k === 'photo') items.push({ from, t: 'photo', desc: v, text: '' });
       else items.push({ from, t: 'voice', text: v });
     }
@@ -782,8 +782,8 @@ function renderEmoji() {
     p.innerHTML = head + `<div class="grid">${E.map(e => `<button data-act="stk" data-e="${e}">${e}</button>`).join('')}</div>`;
   } else {
     const L = S().stickers;
-    p.innerHTML = head + `<div class="grid s">${L.map(x => `<button data-act="cstk" data-id="${x.id}" class="${UI.stkDel ? 'del' : ''}" title="${esc(x.name)}"><img src="${esc(x.url)}"></button>`).join('')}<button data-act="addstk" class="add">＋</button></div>
-      <div class="hint">${L.length ? (UI.stkDel ? 'Режим удаления: нажмите на стикер' : 'Нажмите — отправить') + ' · <a data-act="delstk">' + (UI.stkDel ? 'готово' : 'удалять') + '</a>' : 'Добавьте картинки, гифки, мемы. Персонаж увидит только название — напишите, что на картинке'}</div>`;
+    p.innerHTML = head + `<div class="grid s">${L.map(x => `<button data-act="cstk" data-id="${x.id}" class="${UI.stkMode || ''}" title="${esc(x.name)}"><img src="${esc(x.url)}"></button>`).join('')}<button data-act="addstk" class="add">＋</button></div>
+      <div class="hint">${L.length ? ({ del: 'Режим удаления: нажмите на стикер', edit: 'Режим правки: нажмите на стикер' }[UI.stkMode] || 'Нажмите — отправить') + ' · <a data-act="editstk">' + (UI.stkMode === 'edit' ? 'готово' : 'изменить') + '</a> · <a data-act="delstk">' + (UI.stkMode === 'del' ? 'готово' : 'удалить') + '</a>' : 'Добавьте картинки, гифки, мемы. Персонаж увидит название и описание — ИИ может написать их за вас'}</div>`;
   }
 }
 async function addSticker(file) {
@@ -792,27 +792,55 @@ async function addSticker(file) {
   let url, ext = 'png';
   if (isGif) { url = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(file); }); ext = 'gif'; }
   else { url = await resizeImg(file, 512, .9, 'image/png'); }
+  stickerForm(url, ext);
+}
+function stickerForm(url, ext, ex) {
   TMP.stk = url;
-  sheet({ title: 'Новый стикер', html: `<img class="tgp-prev" style="max-height:30vh" src="${url}"><div class="tgp-fld"><label>Название (персонаж увидит только его — опишите смысл)</label><input id="f-sn" placeholder="например: кот орёт"><button class="tgp-link" data-act="descstk" style="margin-top:4px">✨ Описать с помощью ИИ</button></div>`,
-    actions: [{ label: 'Добавить', cls: 'pri', fn: async sh => {
-      const name = $('#f-sn', sh).value.trim(); if (!name) { window.toastr?.warning('Введите название'); return false; }
-      S().stickers.push({ id: uid(), name, url: await uploadImg(url, 'stk', ext) }); saveS(); UI.etab = 's'; renderEmoji();
+  sheet({ title: ex ? 'Изменить стикер' : 'Новый стикер', html: `<img class="tgp-prev" style="max-height:26vh" src="${esc(url)}">
+    <div class="tgp-fld"><label>Название (коротко — по нему персонаж выбирает стикер)</label><input id="f-sn" value="${esc(ex?.name || '')}" placeholder="например: открытка «Отличного дня»"></div>
+    <div class="tgp-fld"><label>Описание для персонажа (что на картинке, какой текст, что значит)</label><textarea id="f-sd" rows="4">${esc(ex?.desc || '')}</textarea></div>
+    <button class="tgp-link" data-act="descstk">✨ Описать с помощью ИИ</button>`,
+    actions: [{ label: ex ? 'Сохранить' : 'Добавить', cls: 'pri', fn: async sh => {
+      const name = $('#f-sn', sh).value.trim(), desc = $('#f-sd', sh).value.trim();
+      if (!name) { window.toastr?.warning('Введите название'); return false; }
+      if (ex) { ex.name = name; ex.desc = desc; } else S().stickers.push({ id: uid(), name, desc, url: await uploadImg(url, 'stk', ext) });
+      saveS(); UI.etab = 's'; renderEmoji();
     } }, { label: 'Отмена' }] });
 }
+async function toDataUrl(u) {
+  if (String(u).startsWith('data:')) return u;
+  const b = await (await fetch(u)).blob();
+  return await new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(b); });
+}
 function plugMenu() {
-  const s = S(), P = profiles(), items = [];
-  if (P.length) {
-    items.push({ label: (s.profile ? '' : '● ') + 'Текущее подключение ST', fn: () => { s.profile = ''; saveS(); window.toastr?.success('Телефон пишет через текущее подключение ST'); } });
-    P.forEach(p => items.push({ label: (s.profile === p.id ? '● ' : '') + p.name + (p.model ? ' · ' + p.model : ''), fn: () => { s.profile = p.id; saveS(); window.toastr?.success('Подключение: ' + p.name); } }));
-  } else items.push({ label: 'ℹ️ Как добавить профили для текста', fn: () => sheet({ title: 'Подключение к API', html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">Профилей текста пока нет. Настройте API в ST, затем в Extensions → Connection Profiles нажмите «Create». Профиль сохранит ключ и модель и появится здесь — телефон сможет писать через другую модель, не трогая основной чат.</p>', actions: [{ label: 'Понятно' }] }) });
-  items.push({ label: '🖼 Профиль для картинок…', fn: () => imgPlugMenu() });
-  menuSheet(items);
+  const s = S(), P = profiles(), IP = iigProfiles();
+  const nm = (id, list, def) => list.find(p => p.id === id)?.name || def;
+  const row = (t, cur, act, extra = '') => `<div class="tgp-sr"><div><b>${t}</b><small>${esc(cur)}</small>${extra}</div><button class="tgp-link" data-act="${act}">Изменить</button></div>`;
+  sheet({ title: 'Подключения', html: `<div class="tgp-grp" style="margin:0">` +
+      row('Ответы персонажей', nm(s.profile, P, 'Текущее подключение ST'), 'plug-text') +
+      row('ИИ, который смотрит на картинки', nm(s.visionProfile, P, 'Тот же, что отвечает в переписке'), 'plug-vision') +
+      row('Рисование фото', nm(s.imgProfile, IP, 'Как выбрано в расширении картинок'), 'plug-draw', '<small id="tgp-imgstat">ищу расширение картинок…</small>') +
+    `</div><p style="font-size:12px;color:var(--sub);margin:10px 4px 0;line-height:1.4">Ключи остаются в ST и в расширении картинок — телефон их не хранит.</p>`,
+    actions: [{ label: 'Проверить расширение картинок', fn: async () => { IMGX = null; plugMenu(); return false; } }, { label: 'Готово' }] });
+  const mark = mod => { const e = $('#tgp-imgstat'); if (e) e.textContent = mod ? '✅ Найдено: ' + mod.folder : '⚠️ Расширение картинок не найдено — рисую через /sd. Укажите папку в Настройках'; };
+  findImageExt().then(mark).catch(() => mark(null));
+}
+function textMenu() {
+  const s = S(), P = profiles();
+  if (!P.length) return sheet({ title: 'Ответы персонажей', html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">Профилей текста пока нет. Настройте API в ST, затем в Extensions → Connection Profiles нажмите «Create». Профиль сохранит ключ и модель и появится здесь — телефон сможет писать через другую модель, не трогая основной чат.</p>', actions: [{ label: 'Назад', fn: () => { plugMenu(); } }] });
+  menuSheet([{ label: (s.profile ? '' : '● ') + 'Текущее подключение ST', fn: () => { s.profile = ''; saveS(); plugMenu(); } },
+    ...P.map(p => ({ label: (s.profile === p.id ? '● ' : '') + p.name + (p.model ? ' · ' + p.model : ''), fn: () => { s.profile = p.id; saveS(); plugMenu(); } }))]);
+}
+function visionMenu() {
+  const s = S(), P = profiles();
+  menuSheet([{ label: (s.visionProfile ? '' : '● ') + 'Тот же, что отвечает в переписке', fn: () => { s.visionProfile = ''; saveS(); plugMenu(); } },
+    ...P.map(p => ({ label: (s.visionProfile === p.id ? '● ' : '') + p.name + (p.model ? ' · ' + p.model : ''), fn: () => { s.visionProfile = p.id; saveS(); plugMenu(); } }))]);
 }
 function imgPlugMenu() {
   const s = S(), P = iigProfiles();
-  if (!P.length) return sheet({ title: 'Профиль для картинок', html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">Профили расширения для картинок (например sillyimages) не найдены. Если оно установлено, создайте профиль в его настройках (Extensions → Генерация картинок), и он появится здесь. Пока телефон рисует через то, что выбрано там сейчас.</p>', actions: [{ label: 'Понятно' }] });
-  menuSheet([{ label: (s.imgProfile ? '' : '● ') + 'Как выбрано в расширении картинок', fn: () => { s.imgProfile = ''; saveS(); window.toastr?.success('Картинки: активный профиль расширения'); } },
-    ...P.map(p => ({ label: (s.imgProfile === p.id ? '● ' : '') + p.name, fn: () => { s.imgProfile = p.id; saveS(); window.toastr?.success('Картинки: ' + p.name); } }))]);
+  if (!P.length) return sheet({ title: 'Рисование фото', html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">Профили расширения для картинок (например sillyimages) не найдены. Если оно установлено, создайте профиль в его настройках (Extensions → Генерация картинок), и он появится здесь. Пока телефон рисует через то, что выбрано там сейчас.</p>', actions: [{ label: 'Назад', fn: () => { plugMenu(); } }] });
+  menuSheet([{ label: (s.imgProfile ? '' : '● ') + 'Как выбрано в расширении картинок', fn: () => { s.imgProfile = ''; saveS(); plugMenu(); } },
+    ...P.map(p => ({ label: (s.imgProfile === p.id ? '● ' : '') + p.name, fn: () => { s.imgProfile = p.id; saveS(); plugMenu(); } }))]);
 }
 
 /* ---------- forms ---------- */
@@ -866,8 +894,8 @@ function settingsHTML() {
       r('Своё фото на фон', `<span><button class="tgp-link" data-act="wall">Загрузить</button><button class="tgp-link" data-act="wallclear">Убрать</button></span>`) +
       r('Затемнение своего фона', rng('wallDim', 0, 80, 5)) + r('Рамка телефона (ПК)', chk('frame')) + r('Плавающая кнопка', chk('showFab')) +
       `<div class="tgp-sr"><button class="tgp-link" data-act="lookreset">Сбросить оформление</button></div>`) +
-    grp('Подключение и картинки', r('API для телефона', prof('profile', 'Текущее подключение ST'), 'Профили — Extensions → Connection Profiles. Быстрый выбор: кнопка 🔌 вверху') +
-      r('ИИ для описания картинок', prof('visionProfile', 'Как для телефона'), 'Нужна модель, которая видит изображения') +
+    grp('Подключение и картинки', r('Все подключения в одном окне', `<button class="tgp-link" data-act="plug">Открыть</button>`, 'То же, что кнопка 🔌 вверху') + r('ИИ для ответов в переписке', prof('profile', 'Текущее подключение ST'), 'Профили — Extensions → Connection Profiles. Быстрый выбор: кнопка 🔌 вверху') +
+      r('Какой ИИ смотрит на картинки', prof('visionProfile', 'Тот же, что отвечает в переписке'), 'Нужна модель, которая видит изображения. Пусто — тот же ИИ, что пишет ответы (кнопка 🔌)') +
       r('Описывать мои картинки', chk('autoDescribe'), 'Персонаж узнает, что на фото или меме') +
       r('Рисовать фото сразу', chk('autoImg'), 'Через ST Image Generation (источник и ключ — в его настройках)') +
       r('Профиль картинок', `<select data-set="imgProfile"><option value="">Как выбрано в расширении картинок</option>${iigProfiles().map(p => `<option value="${esc(p.id)}" ${s.imgProfile === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`, 'Из sillyimages или похожего расширения. Ключи остаются в нём') +
@@ -912,22 +940,31 @@ function act(name, el, ev) {
     case 'emoji': return emojiPanel();
     case 'etab': UI.etab = v; return renderEmoji();
     case 'addstk': return pickImage(addSticker);
-    case 'delstk': UI.stkDel = !UI.stkDel; return renderEmoji();
+    case 'delstk': UI.stkMode = UI.stkMode === 'del' ? '' : 'del'; return renderEmoji();
+    case 'editstk': UI.stkMode = UI.stkMode === 'edit' ? '' : 'edit'; return renderEmoji();
     case 'cstk': {
       const x = S().stickers.find(q => q.id === id); if (!x) return;
-      if (UI.stkDel) { S().stickers = S().stickers.filter(q => q.id !== id); saveS(); return renderEmoji(); }
-      const ct = D().contacts[UI.chat]; push(ct.id, { from: ct.type === 'channel' ? 'ch' : 'u', t: 'sticker', text: x.name, url: x.url }); if (ct.type === 'dm' || ct.type === 'group') armAuto(ct.id); return;
+      if (UI.stkMode === 'del') { S().stickers = S().stickers.filter(q => q.id !== id); saveS(); return renderEmoji(); }
+      if (UI.stkMode === 'edit') return stickerForm(x.url, 'png', x);
+      const ct = D().contacts[UI.chat]; push(ct.id, { from: ct.type === 'channel' ? 'ch' : 'u', t: 'sticker', text: x.name, url: x.url, desc: x.desc }); if (ct.type === 'dm' || ct.type === 'group') armAuto(ct.id); return;
     }
     case 'img': return makeImage(UI.chat, id);
     case 'plug': return plugMenu();
+    case 'plug-text': return textMenu();
+    case 'plug-vision': return visionMenu();
+    case 'plug-draw': return imgPlugMenu();
     case 'avclear': TMP.avatar = ''; $('#tgp-avprev').innerHTML = avatar({ name: $('#f-name')?.value || '?', avatar: '', type: 'x' }, 64); return;
     case 'myav': return pickImage(async f => { S().myAvatar = await uploadImg(await resizeImg(f, 256), 'me'); saveS(); const e = $('#tgp-meav'); if (e) e.innerHTML = avatar({ name: userName(), avatar: S().myAvatar, type: 'x' }, 64); });
     case 'myavclear': S().myAvatar = ''; saveS(); { const e = $('#tgp-meav'); if (e) e.innerHTML = avatar({ name: userName(), avatar: '', type: 'x' }, 64); } return;
     case 'lookreset': Object.assign(S(), { cAcc: '', cOut: '', cIn: '', fs: 15.5, rad: 18, wallpreset: '', wallDim: 0 }); saveS(); applyLook(); return renderList();
     case 'descstk': {
-      const inp = $('#f-sn'); if (!inp || !TMP.stk) return;
-      inp.placeholder = 'смотрю…';
-      return describeImage(TMP.stk, true).then(t => { inp.value = clip(t, 60); }).catch(e => window.toastr?.error('Не удалось описать: ' + (e.message || e))).finally(() => { inp.placeholder = 'например: кот орёт'; });
+      const inp = $('#f-sn'), ta = $('#f-sd'); if (!inp || !ta || !TMP.stk) return;
+      ta.placeholder = 'смотрю на картинку…';
+      return toDataUrl(TMP.stk).then(u => describeImage(u, true)).then(t => {
+        const L = t.split(/\n+/).map(x => x.replace(/^(title|название|description|описание|line \d)\s*[:：.-]\s*/i, '').replace(/^(["«“])(.*)(["»”])$/, '$2').trim()).filter(Boolean);
+        if (!L.length) return;
+        inp.value = clip(L[0], 60); ta.value = L.length > 1 ? L.slice(1).join(' ') : L[0];
+      }).catch(e => window.toastr?.error('Не удалось описать: ' + (e.message || e))).finally(() => { ta.placeholder = ''; });
     }
     case 'stk': { const ct = D().contacts[UI.chat]; push(ct.id, { from: ct.type === 'channel' ? 'ch' : 'u', t: 'sticker', text: el.dataset.e }); if (ct.type === 'dm' || ct.type === 'group') armAuto(ct.id); return; }
     case 'replyclear': UI.replyTo = null; UI.editing = null; renderReplyBar(); { const ta = $('#tgp-input'); if (ta) { ta.value = ''; updateGo(); } } return;
