@@ -3,7 +3,7 @@
 'use strict';
 const MOD = 'tg_phone';
 const DEF = { enabled: true, showFab: true, frame: true, theme: 'night', wallpaper: '', autoDelay: 5, minMsgs: 1, maxMsgs: 4,
-  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1, profile: '', autoImg: false, imgStyle: '', stickers: [], myName: '', myAvatar: '', cAcc: '', cOut: '', cIn: '', fs: 15.5, rad: 18, wallpreset: '', wallDim: 0, rpToPhone: 'tag', visionProfile: '', autoDescribe: true };
+  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1, profile: '', autoImg: false, imgStyle: '', stickers: [], myName: '', myAvatar: '', cAcc: '', cOut: '', cIn: '', fs: 15.5, rad: 18, wallpreset: '', wallDim: 0, rpToPhone: 'tag', visionProfile: '', autoDescribe: true, imgFolder: '', imgProfile: '', imgAspect: '' };
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -179,12 +179,12 @@ function buildPostPrompt(ct, d, topic) {
 async function describeImage(dataUrl, short) {
   const c = ctx(), s = S();
   const q = short ? 'Give a very short title (3-7 words) for this image or meme, so it can be picked by name. Output only the title.'
-    : 'This image was sent in a chat. Describe it objectively in 1-3 plain sentences: what is shown, any text on it, the mood. Output only the description.';
+    : 'This image was sent in a chat. Describe it precisely, so that someone who cannot see it understands it fully. Cover: what is shown (people, characters, animals, objects; their appearance, clothing, pose, facial expression), the setting and the style (photo, drawing, anime, screenshot, meme template), colors and mood, and ALL text on the image, quoted exactly. If it is a meme or a joke, add one sentence on what it means. 3-6 sentences, factual; do not guess who real people are. Output only the description.';
   const pid = s.visionProfile || s.profile, prof = pid ? profiles().find(p => p.id === pid) : null;
   let out;
   if (prof) {
     const R = c.ConnectionManagerRequestService; if (!R) throw new Error('В этой версии ST нет API профилей подключения');
-    const r = await R.sendRequest(prof.id, [{ role: 'user', content: [{ type: 'text', text: q }, { type: 'image_url', image_url: { url: dataUrl } }] }], 300);
+    const r = await R.sendRequest(prof.id, [{ role: 'user', content: [{ type: 'text', text: q }, { type: 'image_url', image_url: { url: dataUrl } }] }], short ? 120 : 500);
     out = typeof r === 'string' ? r : r?.content;
   } else {
     const f = c.generateQuietPrompt;
@@ -333,18 +333,76 @@ async function generatePost(tid, topic) {
 }
 
 /* ---------- image generation (через встроенное расширение ST Image Generation) ---------- */
+let IMGX = null, IMGQ = Promise.resolve();
+async function findImageExt() {
+  const s = S(), man = String(s.imgFolder || '').replace(/[^\w\-.]/g, '');
+  if (IMGX && IMGX.man === man && (IMGX.mod || Date.now() - IMGX.t < 30000)) return IMGX.mod;
+  const probe = async f => {
+    const base = `/scripts/extensions/third-party/${f}`;
+    try {
+      const pipeline = await import(base + '/src/pipeline.js');
+      if (typeof pipeline.generateImageWithRetry !== 'function') return null;
+      let settings = null; try { settings = await import(base + '/src/settings.js'); } catch (e) { /* нет */ }
+      return { pipeline, settings, folder: f };
+    } catch (e) { return null; }
+  };
+  let mod = null;
+  if (man) mod = await probe(man);
+  else {
+    let list = [];
+    try {
+      const r = await fetch('/api/extensions/discover');
+      if (r.ok) list = (await r.json()).map(x => String(x.name || '')).filter(n => n.startsWith('third-party/')).map(n => n.slice(12));
+    } catch (e) { /* нет */ }
+    const rel = f => /imag|gen|draw|pic|art|iig/i.test(f) ? 1 : 0;
+    list = list.filter(f => !/tg-phone|telegram/i.test(f)).sort((a, b) => rel(b) - rel(a));
+    for (const f of list) { mod = await probe(f); if (mod) break; }
+  }
+  IMGX = { man, mod, t: Date.now() };
+  return mod;
+}
+function iigBucket() {
+  const es = ctx().extensionSettings || {};
+  if (Array.isArray(es.inline_image_gen?.connectionProfiles)) return es.inline_image_gen;
+  for (const k of Object.keys(es)) { const v = es[k]; if (v && typeof v === 'object' && Array.isArray(v.connectionProfiles) && typeof v.apiType === 'string') return v; }
+  return null;
+}
+const iigProfiles = () => (iigBucket()?.connectionProfiles || []).filter(p => p && p.id).map(p => ({ id: p.id, name: p.name || p.id }));
+const dataExt = u => { const m = /^data:image\/(\w+)/.exec(u); const e = (m ? m[1] : 'png').toLowerCase(); return e === 'jpeg' ? 'jpg' : e; };
+function iigGenerate(mod, prompt) {
+  const run = async () => {
+    const s = S(), live = mod.settings?.getSettings?.(), bucket = iigBucket();
+    const prof = s.imgProfile ? (bucket?.connectionProfiles || []).find(p => p.id === s.imgProfile) : null;
+    const saved = {};
+    if (prof && live) for (const k of Object.keys(prof)) if (k !== 'id' && k !== 'name' && k in live && prof[k] !== undefined) { saved[k] = live[k]; live[k] = prof[k]; }
+    try {
+      const opts = {}; if (s.imgAspect) opts.aspectRatio = s.imgAspect;
+      const out = await mod.pipeline.generateImageWithRetry(prompt, s.imgStyle || '', () => {}, opts);
+      if (out && typeof out === 'object') { if (out.kind === 'video') throw new Error('Провайдер вернул видео — отключите видео в настройках картинок'); throw new Error('Неожиданный ответ расширения картинок'); }
+      const str = String(out || '').trim();
+      if (!str) throw new Error('Расширение картинок вернуло пустой результат');
+      return str.startsWith('data:') ? await uploadImg(str, 'gen', dataExt(str)) : (/^(https?:|\/)/.test(str) ? str : '/' + str);
+    } finally { for (const k in saved) live[k] = saved[k]; }
+  };
+  const p = IMGQ.then(run, run); IMGQ = p.catch(() => {});
+  return p;
+}
+async function sdGenerate(prompt) {
+  const c = ctx();
+  if (!c.executeSlashCommandsWithOptions) throw new Error('Расширение для картинок не найдено, а встроенное /sd здесь недоступно');
+  const p = ((S().imgStyle ? S().imgStyle + ', ' : '') + prompt).replace(/[|\n\r]+/g, ' ').replace(/\{\{|\}\}/g, '').trim();
+  const r = await c.executeSlashCommandsWithOptions('/sd quiet=true ' + p, { handleParserErrors: false, handleExecutionErrors: false });
+  let url = String(r?.pipe || '').trim();
+  if (!url) throw new Error('Картинка не вернулась. Установите расширение для картинок (например sillyimages) или настройте Extensions → Image Generation');
+  return /^(https?:|\/|data:)/.test(url) ? url : '/' + url;
+}
 async function makeImage(tid, mid) {
   const d = D(), m = (d.threads[tid] || []).find(x => x.id === mid), key = curKey();
   if (!m || m.gen || !m.desc) return;
   m.gen = true; if (UI.chat === tid) renderMsgs();
   try {
-    const c = ctx();
-    if (!c.executeSlashCommandsWithOptions) throw new Error('Эта версия ST не умеет запускать /sd из расширений');
-    const p = ((S().imgStyle ? S().imgStyle + ', ' : '') + m.desc).replace(/[|\n\r]+/g, ' ').replace(/\{\{|\}\}/g, '').trim();
-    const r = await c.executeSlashCommandsWithOptions('/sd quiet=true ' + p, { handleParserErrors: false, handleExecutionErrors: false });
-    let url = String(r?.pipe || '').trim();
-    if (!url) throw new Error('Картинка не вернулась. Проверьте Extensions → Image Generation (источник и ключ)');
-    if (!/^(https?:|\/|data:)/.test(url)) url = '/' + url;
+    const mod = await findImageExt();
+    const url = mod ? await iigGenerate(mod, m.desc) : await sdGenerate(m.desc);
     if (curKey() === key) m.url = url;
   } catch (e) { console.error('[tgp]', e); window.toastr?.error('Telegram Phone: ' + (e.message || e)); }
   finally { m.gen = false; if (UI.chat === tid) renderMsgs(); save(); }
@@ -356,7 +414,7 @@ function refreshInject() {
     const c = ctx(), s = S();
     if (!c.setExtensionPrompt) return;
     const rule = s.enabled && s.rpToPhone === 'tag'
-      ? `[Phone rule: if ${c.name2 || 'the character'} sends ${userName()} a Telegram text message during the scene (they are apart, or just texting), write the exact text of that message inside [tg: message text] right in the narration, e.g. He typed: [tg: Where are you?]. Use it only for real Telegram messages, one tag per message, keep them short.]` : '';
+      ? `[Phone rule: if ${c.name2 || 'the character'} sends ${userName()} a Telegram text message during the scene (they are apart, or just texting), write the exact text of that message inside [tg: message text] right in the narration, e.g. He typed: [tg: Where are you?]. Use it only for NEW Telegram messages that are not already listed in the phone log; never re-send or repeat messages that are already there. One tag per message, keep them short.]` : '';
     c.setExtensionPrompt(MOD + '_rule', rule, 1, 1, false, 0);
     if (!s.enabled || !s.inject) return c.setExtensionPrompt(MOD, '', 1, 1);
     const d = D(), all = [];
@@ -367,14 +425,34 @@ function refreshInject() {
     all.sort((a, b) => a.m.ts - b.m.ts);
     const last = all.slice(-s.injectN);
     if (!last.length) return c.setExtensionPrompt(MOD, '', 1, 1);
-    const text = `[${userName()}'s Telegram — latest messages on the phone. Characters may know about them and refer to them naturally; do not quote them back verbatim.\n` +
+    const text = `[${userName()}'s Telegram — latest messages on the phone. These messages are ALREADY delivered. Characters may know about them and refer to them naturally, but must not repeat, retell or re-send them, and must not wrap them in [tg: ...] again.\n` +
       last.map(({ m, ct }) => `(${ct.name}) ${fmt(m, d, ct.name)}`).join('\n') + ']';
     c.setExtensionPrompt(MOD, text, 1, 1, false, 0);
   } catch (e) { console.warn('[tgp] inject', e); }
 }
 const TG_RE = /\[tg:\s*((?:[^\[\]]|\[[^\]]*\])+?)\s*\]/gi;
+const norm = t => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+function isDupText(arr, text) {
+  const n = norm(text); if (!n) return false;
+  return arr.slice(-14).some(m => { if (m.t !== 'text') return false; const o = norm(m.text); return o === n || (n.length > 12 && o.length > 12 && (o.includes(n) || n.includes(o))); });
+}
+const rpKeyOf = c => (c.send_date || '') + '|' + (c.swipe_id ?? 0);
+function reconcileRp() {
+  try {
+    const h = holder(); if (!h.chat) return;
+    const chat = ctx().chat || []; if (!chat.length) return;
+    const d = D(), by = new Map(chat.map(c => [rpKeyOf(c), String(c.mes || '')]));
+    let changed = false;
+    for (const id of Object.keys(d.threads)) {
+      const arr = d.threads[id], keep = arr.filter(m => !m.rp || m.rpc !== h.cid || (by.has(m.rp) && by.get(m.rp).includes(m.rpText)));
+      if (keep.length !== arr.length) { d.threads[id] = keep; d.unread[id] = Math.min(d.unread[id] || 0, keep.length); changed = true; }
+    }
+    if (changed) { renderMsgs(); renderList(); updateBadge(); save(); }
+  } catch (e) { console.warn('[tgp] reconcile', e); }
+}
 function onRpMessage(mesId) {
   try {
+    reconcileRp();
     const s = S(); if (!s.enabled || s.rpToPhone !== 'tag') return;
     const c = ctx(), msg = c.chat?.[mesId];
     if (!msg || msg.is_user || msg.is_system || !msg.mes) return;
@@ -385,9 +463,17 @@ function onRpMessage(mesId) {
     const d = ensureInit(), nm = (msg.name || '').toLowerCase(), dms = Object.values(d.contacts).filter(x => x.type === 'dm');
     const ct = dms.find(x => x.name.toLowerCase() === nm) || dms.find(x => x.charAvatar && x.charAvatar === curCharAvatar()) || dms[0];
     if (!ct) return;
+    const h = holder(), rp = msg.send_date ? rpKeyOf(msg) : '';
     for (const f of found) {
-      const { items } = parseReply(f[1], ct, d);
-      (items.length ? items : [{ from: ct.id, t: 'text', text: f[1].trim() }]).forEach(it => push(ct.id, { from: ct.id, t: it.t, text: it.text, desc: it.desc, url: it.url }, { notify: true }));
+      const raw = f[1].trim(), { items } = parseReply(raw, ct, d);
+      (items.length ? items : [{ from: ct.id, t: 'text', text: raw }]).forEach(it => {
+        const arr = d.threads[ct.id] || [];
+        if (it.t === 'text' && isDupText(arr, it.text)) return;
+        if (it.t === 'sticker' && arr.length && arr[arr.length - 1].t === 'sticker' && arr[arr.length - 1].text === it.text) return;
+        const m = { from: ct.id, t: it.t, text: it.text, desc: it.desc, url: it.url };
+        if (rp && h.chat) { m.rp = rp; m.rpText = raw; m.rpc = h.cid; }
+        push(ct.id, m, { notify: true });
+      });
     }
     if (c.updateMessageBlock) {
       msg.mes = msg.mes.replace(TG_RE, '📱 «$1»'); c.updateMessageBlock(mesId, msg); c.saveChat?.();
@@ -527,7 +613,7 @@ function msgHTML(m, p, n, ct, d) {
   let body = '';
   if (m.reply) body += `<div class="tgp-quote" data-act="jump" data-id="${m.reply.id}"><b>${esc(m.reply.name)}</b><span>${esc(clip(m.reply.text, 70))}</span></div>`;
   if (m.t === 'sticker') return `<div class="tgp-row ${out ? 'out' : 'in'} stk ${first ? 'first' : ''} ${last ? 'last' : ''}" data-id="${m.id}"><div class="tgp-bubble">${m.url ? `<img class="tgp-stkimg" src="${esc(m.url)}" alt="${esc(m.text)}">` : `<div class="tgp-sticker">${esc(m.text)}</div>`}${meta}${rxHTML(m, ch)}</div></div>`;
-  if (m.t === 'photo') body += `<div class="tgp-photo">${m.url ? `<img src="${esc(m.url)}" data-act="zoom">` : `<div class="ph" data-act="img" data-id="${m.id}">${m.gen ? '<div class="spin"></div><span>Рисую…</span>' : `📷<span>${esc(m.desc)}</span>${m.desc && m.from !== 'u' ? '<em>Нажмите, чтобы нарисовать</em>' : ''}`}</div>`}</div>${m.ai && (m.aiok || descP[m.id]) ? `<div class="tgp-aidesc">${descP[m.id] ? '👁 ИИ смотрит на картинку…' : '👁 ' + esc(clip(m.desc, 220))}</div>` : ''}`;
+  if (m.t === 'photo') body += `<div class="tgp-photo">${m.url ? `<img src="${esc(m.url)}" data-act="zoom">` : `<div class="ph" data-act="img" data-id="${m.id}">${m.gen ? '<div class="spin"></div><span>Рисую…</span>' : `📷<span>${esc(m.desc)}</span>${m.desc && m.from !== 'u' ? '<em>Нажмите, чтобы нарисовать</em>' : ''}`}</div>`}</div>${m.ai && (m.aiok || descP[m.id]) ? `<div class="tgp-aidesc">${descP[m.id] ? '👁 ИИ смотрит на картинку…' : '👁 ' + esc(clip(m.desc, 600))}</div>` : ''}`;
   if (m.t === 'voice') {
     const open = UI.voice[m.id];
     body += `<div class="tgp-voice" data-act="voice" data-id="${m.id}"><span class="pl">${I.play}</span><span class="wv">${bars(m.id)}</span><span class="du">0:${String(clamp(Math.round(m.text.length / 14), 2, 59)).padStart(2, '0')}</span></div>${open ? `<div class="tgp-vtxt">${esc(m.text)}</div>` : ''}`;
@@ -714,10 +800,19 @@ async function addSticker(file) {
     } }, { label: 'Отмена' }] });
 }
 function plugMenu() {
-  const s = S(), P = profiles();
-  if (!P.length) { sheet({ title: 'Подключение к API', html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">Профилей пока нет. Настройте API в ST как обычно, затем в Extensions → Connection Profiles нажмите «Create» — профиль сохранит ключ и модель. После этого он появится здесь, и телефон сможет писать через другую модель (например, подешевле), не трогая основной чат.</p>', actions: [{ label: 'Понятно' }] }); return; }
-  menuSheet([{ label: (s.profile ? '' : '● ') + 'Текущее подключение ST', fn: () => { s.profile = ''; saveS(); window.toastr?.success('Телефон использует текущее подключение ST'); } },
-    ...P.map(p => ({ label: (s.profile === p.id ? '● ' : '') + p.name + (p.model ? ' · ' + p.model : ''), fn: () => { s.profile = p.id; saveS(); window.toastr?.success('Подключение: ' + p.name); } }))]);
+  const s = S(), P = profiles(), items = [];
+  if (P.length) {
+    items.push({ label: (s.profile ? '' : '● ') + 'Текущее подключение ST', fn: () => { s.profile = ''; saveS(); window.toastr?.success('Телефон пишет через текущее подключение ST'); } });
+    P.forEach(p => items.push({ label: (s.profile === p.id ? '● ' : '') + p.name + (p.model ? ' · ' + p.model : ''), fn: () => { s.profile = p.id; saveS(); window.toastr?.success('Подключение: ' + p.name); } }));
+  } else items.push({ label: 'ℹ️ Как добавить профили для текста', fn: () => sheet({ title: 'Подключение к API', html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">Профилей текста пока нет. Настройте API в ST, затем в Extensions → Connection Profiles нажмите «Create». Профиль сохранит ключ и модель и появится здесь — телефон сможет писать через другую модель, не трогая основной чат.</p>', actions: [{ label: 'Понятно' }] }) });
+  items.push({ label: '🖼 Профиль для картинок…', fn: () => imgPlugMenu() });
+  menuSheet(items);
+}
+function imgPlugMenu() {
+  const s = S(), P = iigProfiles();
+  if (!P.length) return sheet({ title: 'Профиль для картинок', html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">Профили расширения для картинок (например sillyimages) не найдены. Если оно установлено, создайте профиль в его настройках (Extensions → Генерация картинок), и он появится здесь. Пока телефон рисует через то, что выбрано там сейчас.</p>', actions: [{ label: 'Понятно' }] });
+  menuSheet([{ label: (s.imgProfile ? '' : '● ') + 'Как выбрано в расширении картинок', fn: () => { s.imgProfile = ''; saveS(); window.toastr?.success('Картинки: активный профиль расширения'); } },
+    ...P.map(p => ({ label: (s.imgProfile === p.id ? '● ' : '') + p.name, fn: () => { s.imgProfile = p.id; saveS(); window.toastr?.success('Картинки: ' + p.name); } }))]);
 }
 
 /* ---------- forms ---------- */
@@ -775,7 +870,10 @@ function settingsHTML() {
       r('ИИ для описания картинок', prof('visionProfile', 'Как для телефона'), 'Нужна модель, которая видит изображения') +
       r('Описывать мои картинки', chk('autoDescribe'), 'Персонаж узнает, что на фото или меме') +
       r('Рисовать фото сразу', chk('autoImg'), 'Через ST Image Generation (источник и ключ — в его настройках)') +
-      r('Стиль картинок', `<input data-set="imgStyle" value="${esc(s.imgStyle)}" placeholder="например: realistic phone photo">`)) +
+      r('Профиль картинок', `<select data-set="imgProfile"><option value="">Как выбрано в расширении картинок</option>${iigProfiles().map(p => `<option value="${esc(p.id)}" ${s.imgProfile === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`, 'Из sillyimages или похожего расширения. Ключи остаются в нём') +
+      r('Соотношение сторон фото', sel('imgAspect', [['', 'По умолчанию'], ['1:1', '1:1'], ['3:4', '3:4'], ['4:3', '4:3'], ['2:3', '2:3'], ['9:16', '9:16'], ['16:9', '16:9']])) +
+      r('Папка расширения картинок', `<input data-set="imgFolder" value="${esc(s.imgFolder)}" placeholder="авто">`, 'Заполнять только если авто не нашло') +
+      r('Стиль картинок', `<input data-set="imgStyle" value="${esc(s.imgStyle)}" placeholder="например: anime">`)) +
     grp('Ответы персонажей', r('Автоответ через, сек', num('autoDelay', 0, 120), '0 — только по кнопке ✨. Пока пишете, таймер ждёт') +
       r('Сообщений в ответе: от', num('minMsgs', 1, 10)) + r('до', num('maxMsgs', 1, 12)) + r('Эффект «печатает…»', chk('typing')) +
       r('Контекст', sel('ctxMode', [['quiet', 'Карточка + чат ST'], ['raw', 'Только карточка и хвост RP']]), 'Второй вариант не тянет стиль основного промпта') +
@@ -793,6 +891,7 @@ function setField(el) {
   S()[k] = v; saveS(); applyLook();
   if (k === 'scope') { ensureInit(); closeChatView(); renderMain(); refreshInject(); }
   if (k === 'inject' || k === 'injectN' || k === 'rpToPhone') refreshInject();
+  if (k === 'imgFolder') IMGX = null;
 }
 function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
 
@@ -926,6 +1025,7 @@ function boot() {
   const c = ctx();
   c.eventSource?.on(c.eventTypes.CHAT_CHANGED, onChat);
   c.eventSource?.on(c.eventTypes.CHARACTER_MESSAGE_RENDERED || c.eventTypes.MESSAGE_RECEIVED, onRpMessage);
+  ['MESSAGE_DELETED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED'].forEach(n => { if (c.eventTypes[n]) c.eventSource?.on(c.eventTypes[n], () => setTimeout(reconcileRp, 350)); });
   window.tgPhone = { open: openPhone, close: closePhone, importData };
 }
 boot();
