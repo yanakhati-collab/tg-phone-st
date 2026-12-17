@@ -3,7 +3,7 @@
 'use strict';
 const MOD = 'tg_phone';
 const DEF = { enabled: true, showFab: true, frame: true, theme: 'night', wallpaper: '', autoDelay: 5, minMsgs: 1, maxMsgs: 4,
-  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1 };
+  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1, profile: '', autoImg: false, imgStyle: '', stickers: [] };
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -36,6 +36,7 @@ const I = {
   contacts: sv(`<circle cx="12" cy="8" r="3.6" ${st}/><path d="M5 20c.6-3.6 3.3-5.6 7-5.6s6.4 2 7 5.6" ${st}/>`),
   gear: sv(`<circle cx="12" cy="12" r="3" ${st}/><path d="M12 2.8v2.6M12 18.6v2.6M2.8 12h2.6M18.6 12h2.6M5.5 5.5l1.8 1.8M16.7 16.7l1.8 1.8M5.5 18.5l1.8-1.8M16.7 7.3l1.8-1.8" ${st}/>`),
   eye: sv(`<path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" ${st}/><circle cx="12" cy="12" r="2.8" ${st}/>`),
+  plug: sv(`<path d="M9 3v5M15 3v5M6 8h12v4a6 6 0 0 1-12 0zM12 18v3" ${st}/>`),
   play: sv('<path fill="currentColor" d="M8 5.5v13l11-6.5z"/>'),
 };
 
@@ -43,7 +44,7 @@ const I = {
 function S() {
   const es = ctx().extensionSettings;
   const s = (es[MOD] = es[MOD] || {});
-  for (const k in DEF) if (!(k in s)) s[k] = DEF[k];
+  for (const k in DEF) if (!(k in s)) s[k] = Array.isArray(DEF[k]) ? [] : DEF[k];
   return s;
 }
 const saveS = () => ctx().saveSettingsDebounced();
@@ -144,6 +145,7 @@ function styleRules(un) {
     `React to emoji, stickers and reactions from ${un} according to their meaning and the character's attitude (a 👎, 🖕 or 😡 can offend or irritate, ❤️ or 😘 can please or embarrass, 😂 can amuse); do not ignore them.`,
     'Plain chat text only: no narration, no *actions*, no quotation marks around messages, no timestamps.',
     'Texting style that fits the character; short lines are fine. Do not repeat earlier messages.',
+    ...(S().stickers.length ? [`Custom meme stickers you may send with [sticker: exact name] (use sparingly, only when it fits): ${S().stickers.slice(0, 40).map(x => x.name).join(', ')}.`] : []),
     `Optional tags, each in its own line or at the end of a line: [sticker: emoji], [photo: description of the image], [voice: spoken words], [react: emoji] (a reaction to ${un}'s last message, not a message), [reply] at the line start to quote ${un}'s last message.`,
     s.lang.trim() ? `Write in: ${s.lang.trim()}.` : 'Write in the same language as the roleplay.',
     s.style.trim()
@@ -174,18 +176,29 @@ function buildPostPrompt(ct, d, topic) {
   return `[OOC — Telegram simulation. Do not continue the roleplay scene.]\nWrite ONE new post for the Telegram channel "${ct.name}"${ct.desc ? ` (about: ${ct.desc})` : ''}. Channel author: ${author}${ct.owner && ct.owner !== 'u' ? ` (${clip(whoText(d.contacts[ct.owner] || {}), 500)})` : ''}.\n` +
     `${topic ? `Topic/idea: ${topic}` : 'Choose a topic that fits the current moment of the story.'}\nPrevious posts:\n${prev}\n\nRules:\n1. Output only the post text, in the channel's voice; emoji and hashtags are fine. No preface.\n2. If the post has a picture, start with a first line [photo: description of the image].\n3. ${s.lang.trim() ? 'Write in: ' + s.lang.trim() : 'Write in the same language as the roleplay.'}${s.style.trim() ? '\n4. ' + s.style.trim() : ''}`;
 }
-async function gen(prompt, post) {
-  const c = ctx();
+const SYS = 'You simulate a Telegram messenger for a roleplay. Follow the output rules strictly. Write only short chat messages, never roleplay posts.';
+function profiles() { return ctx().extensionSettings?.connectionManager?.profiles || []; }
+async function gen(prompt) {
+  const c = ctx(), s = S();
   let out;
-  if (S().ctxMode === 'raw') {
-    const f = c.generateRaw, full = rpContext() + prompt, sys = 'You simulate a Telegram messenger for a roleplay. Follow the output rules strictly. Write only short chat messages, never roleplay posts.';
-    out = f.length >= 2 ? await f(full, null, false, false, sys) : await f({ prompt: full, systemPrompt: sys });
+  const prof = s.profile ? profiles().find(p => p.id === s.profile) : null;
+  if (s.profile && !prof) throw new Error('Профиль подключения не найден — выберите другой (кнопка 🔌 вверху)');
+  if (prof) {
+    const R = c.ConnectionManagerRequestService;
+    if (!R) throw new Error('В этой версии ST нет API профилей подключения');
+    const full = rpContext() + prompt;
+    const r = await R.sendRequest(prof.id, prof.mode === 'tc' ? SYS + '\n\n' + full : [{ role: 'system', content: SYS }, { role: 'user', content: full }], 800);
+    out = typeof r === 'string' ? r : r?.content;
+  } else if (s.ctxMode === 'raw') {
+    const f = c.generateRaw, full = rpContext() + prompt;
+    out = f.length >= 2 ? await f(full, null, false, false, SYS) : await f({ prompt: full, systemPrompt: SYS });
   } else {
     const f = c.generateQuietPrompt;
     out = f.length >= 2 ? await f(prompt, false, false) : await f({ quietPrompt: prompt });
   }
   return String(out || '').replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/```\w*/g, '').trim();
 }
+const findSticker = n => S().stickers.find(x => x.name.toLowerCase() === String(n).trim().toLowerCase());
 function parseReply(raw, ct, d) {
   const items = [], reacts = [];
   const members = ct.type === 'group' ? ct.members.map(id => d.contacts[id]).filter(Boolean) : [];
@@ -208,7 +221,7 @@ function parseReply(raw, ct, d) {
       flush(line.slice(last, mt.index)); last = re.lastIndex;
       const k = mt[1].toLowerCase(), v = mt[2].trim();
       if (k === 'react') reacts.push(v);
-      else if (k === 'sticker') items.push({ from, t: 'sticker', text: v });
+      else if (k === 'sticker') { const cs = findSticker(v); items.push({ from, t: 'sticker', text: cs ? cs.name : v, url: cs?.url }); }
       else if (k === 'photo') items.push({ from, t: 'photo', desc: v, text: '' });
       else items.push({ from, t: 'voice', text: v });
     }
@@ -273,9 +286,10 @@ async function requestReply(tid) {
     for (const it of items) {
       if (S().typing) { setTyping(tid, true); await sleep(clamp((it.text || '').length * 28, 500, 2600)); }
       if (curKey() !== key) return;
-      const m = { from: it.from, t: it.t, text: it.text, desc: it.desc };
+      const m = { from: it.from, t: it.t, text: it.text, desc: it.desc, url: it.url };
       if (it.reply && lastU) m.reply = { id: lastU.id, name: userName(), text: msgPreview(lastU) };
-      push(tid, m, { notify: true });
+      const pm = push(tid, m, { notify: true });
+      if (pm.t === 'photo' && S().autoImg) makeImage(tid, pm.id);
       setTyping(tid, false); await sleep(160);
     }
   } catch (e) {
@@ -293,9 +307,28 @@ async function generatePost(tid, topic) {
     const pm = raw.match(/^\[photo:\s*([^\]]+)\]\s*/i);
     if (pm) { m.t = 'photo'; m.desc = pm[1].trim(); m.text = raw.slice(pm[0].length).trim(); }
     if (!m.text && !m.desc) throw new Error('Пустой пост');
-    push(tid, m, { notify: ct.owner !== 'u' });
+    const posted = push(tid, m, { notify: ct.owner !== 'u' });
+    if (posted.t === 'photo' && S().autoImg) makeImage(tid, posted.id);
   } catch (e) { console.error('[tgp]', e); window.toastr?.error('Telegram Phone: ' + (e.message || e)); }
   finally { busy[tid] = false; }
+}
+
+/* ---------- image generation (через встроенное расширение ST Image Generation) ---------- */
+async function makeImage(tid, mid) {
+  const d = D(), m = (d.threads[tid] || []).find(x => x.id === mid), key = curKey();
+  if (!m || m.gen || !m.desc) return;
+  m.gen = true; if (UI.chat === tid) renderMsgs();
+  try {
+    const c = ctx();
+    if (!c.executeSlashCommandsWithOptions) throw new Error('Эта версия ST не умеет запускать /sd из расширений');
+    const p = ((S().imgStyle ? S().imgStyle + ', ' : '') + m.desc).replace(/[|\n\r]+/g, ' ').replace(/\{\{|\}\}/g, '').trim();
+    const r = await c.executeSlashCommandsWithOptions('/sd quiet=true ' + p, { handleParserErrors: false, handleExecutionErrors: false });
+    let url = String(r?.pipe || '').trim();
+    if (!url) throw new Error('Картинка не вернулась. Проверьте Extensions → Image Generation (источник и ключ)');
+    if (!/^(https?:|\/|data:)/.test(url)) url = '/' + url;
+    if (curKey() === key) m.url = url;
+  } catch (e) { console.error('[tgp]', e); window.toastr?.error('Telegram Phone: ' + (e.message || e)); }
+  finally { m.gen = false; if (UI.chat === tid) renderMsgs(); save(); }
 }
 
 /* ---------- inject into main RP ---------- */
@@ -388,10 +421,11 @@ function renderMain() {
   const t = UI.tab;
   const title = { chats: 'Чаты', contacts: 'Контакты', settings: 'Настройки' }[t];
   const plus = t !== 'settings' ? `<button class="tgp-ib" data-act="newmenu">${I.compose}</button>` : '<span class="tgp-ib"></span>';
-  el.innerHTML = `<header class="tgp-head"><span class="tgp-ib"></span><h1>${title}</h1>${plus}</header>
+  const plug = `<button class="tgp-ib" data-act="plug" title="Подключение к API">${I.plug}</button>`;
+  el.innerHTML = `<header class="tgp-head">${plug}<h1>${title}</h1>${plus}</header>
     ${t !== 'settings' ? `<div class="tgp-search">${I.search}<input id="tgp-q" placeholder="Поиск" value="${esc(UI.search)}"></div>` : ''}
     <div id="tgp-list" class="tgp-scroll"></div>
-    <nav class="tgp-tabs">${['contacts', 'chats', 'settings'].map(k => `<button data-act="tab" data-v="${k}" class="${t === k ? 'on' : ''}">${I[k]}<span>${{ contacts: 'Контакты', chats: 'Чаты', settings: 'Настройки' }[k]}</span></button>`).join('')}</nav>`;
+    <nav class="tgp-tabs">${['contacts', 'chats', 'settings'].map(k => `<button data-act="tab" data-v="${k}" class="${t === k ? 'on' : ''}">${{ contacts: I.contacts, chats: I.chats, settings: I.gear }[k]}<span>${{ contacts: 'Контакты', chats: 'Чаты', settings: 'Настройки' }[k]}</span></button>`).join('')}</nav>`;
   renderList();
 }
 function renderList() {
@@ -442,8 +476,8 @@ function msgHTML(m, p, n, ct, d) {
   const meta = `<span class="tgp-meta">${ch ? I.eye + ' ' + (m.views || 0).toLocaleString('ru-RU') + ' · ' : ''}${m.edited ? 'изм. ' : ''}${tm(m.ts)}${out ? `<b class="tgp-ck ${m.read ? 'rd' : ''}">${m.read ? I.dcheck : I.check}</b>` : ''}</span>`;
   let body = '';
   if (m.reply) body += `<div class="tgp-quote" data-act="jump" data-id="${m.reply.id}"><b>${esc(m.reply.name)}</b><span>${esc(clip(m.reply.text, 70))}</span></div>`;
-  if (m.t === 'sticker') return `<div class="tgp-row ${out ? 'out' : 'in'} stk ${first ? 'first' : ''} ${last ? 'last' : ''}" data-id="${m.id}"><div class="tgp-bubble"><div class="tgp-sticker">${esc(m.text)}</div>${meta}${rxHTML(m, ch)}</div></div>`;
-  if (m.t === 'photo') body += `<div class="tgp-photo">${m.url ? `<img src="${esc(m.url)}" data-act="zoom">` : `<div class="ph">📷<span>${esc(m.desc)}</span></div>`}</div>`;
+  if (m.t === 'sticker') return `<div class="tgp-row ${out ? 'out' : 'in'} stk ${first ? 'first' : ''} ${last ? 'last' : ''}" data-id="${m.id}"><div class="tgp-bubble">${m.url ? `<img class="tgp-stkimg" src="${esc(m.url)}" alt="${esc(m.text)}">` : `<div class="tgp-sticker">${esc(m.text)}</div>`}${meta}${rxHTML(m, ch)}</div></div>`;
+  if (m.t === 'photo') body += `<div class="tgp-photo">${m.url ? `<img src="${esc(m.url)}" data-act="zoom">` : `<div class="ph" data-act="img" data-id="${m.id}">${m.gen ? '<div class="spin"></div><span>Рисую…</span>' : `📷<span>${esc(m.desc)}</span>${m.desc && m.from !== 'u' ? '<em>Нажмите, чтобы нарисовать</em>' : ''}`}</div>`}</div>`;
   if (m.t === 'voice') {
     const open = UI.voice[m.id];
     body += `<div class="tgp-voice" data-act="voice" data-id="${m.id}"><span class="pl">${I.play}</span><span class="wv">${bars(m.id)}</span><span class="du">0:${String(clamp(Math.round(m.text.length / 14), 2, 59)).padStart(2, '0')}</span></div>${open ? `<div class="tgp-vtxt">${esc(m.text)}</div>` : ''}`;
@@ -520,6 +554,7 @@ function msgMenu(mid) {
   const rx = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '😡', '🙄', '💔', '🤡', '🤮', '💩', '🥱', '😒', '🤨', '🖕', '💀'];
   sheet({ html: `<div class="tgp-rxbar">${rx.map(e => `<button data-act="react" data-id="${mid}" data-e="${e}">${e}</button>`).join('')}</div>`, menu: true, actions: [
     ...(ct.type !== 'channel' ? [{ label: 'Ответить', fn: () => { UI.replyTo = { id: m.id, name: m.from === 'u' ? userName() : (d.contacts[m.from]?.name || ct.name), text: msgPreview(m) }; UI.editing = null; renderReplyBar(); $('#tgp-input')?.focus(); } }] : []),
+    ...(m.t === 'photo' && m.desc && m.from !== 'u' ? [{ label: '🖼 Нарисовать заново', fn: () => { m.url = ''; makeImage(ct.id, m.id); } }] : []),
     { label: 'Копировать', fn: () => navigator.clipboard?.writeText(m.text || m.desc || '') },
     ...((m.from === 'u' || ct.type === 'channel') && m.t === 'text' ? [{ label: 'Изменить', fn: () => { UI.editing = m; UI.replyTo = null; renderReplyBar(); const ta = $('#tgp-input'); if (ta) { ta.value = m.text; updateGo(); ta.focus(); } } }] : []),
     { label: 'Удалить', cls: 'danger', fn: () => { d.threads[ct.id] = d.threads[ct.id].filter(x => x.id !== mid); renderMsgs(); renderList(); save(); } },
@@ -549,19 +584,19 @@ function delContact(id) {
 
 /* ---------- images ---------- */
 function pickImage(cb) { FILECB = cb; const f = $('#tgp-file'); f.value = ''; f.click(); }
-function resizeImg(file, max, q = .82) {
+function resizeImg(file, max, q = .82, mime = 'image/jpeg') {
   return new Promise((res, rej) => {
     const r = new FileReader();
     r.onload = () => { const im = new Image(); im.onload = () => {
       const k = Math.min(1, max / Math.max(im.width, im.height)), cv = document.createElement('canvas');
       cv.width = Math.round(im.width * k); cv.height = Math.round(im.height * k);
-      cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); res(cv.toDataURL('image/jpeg', q)); }; im.onerror = rej; im.src = r.result; };
+      cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); res(cv.toDataURL(mime, q)); }; im.onerror = rej; im.src = r.result; };
     r.onerror = rej; r.readAsDataURL(file);
   });
 }
-async function uploadImg(dataUrl, tag) {
+async function uploadImg(dataUrl, tag, ext = 'jpg') {
   try {
-    const c = ctx(), r = await fetch('/api/files/upload', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ name: `tgp_${tag}_${Date.now()}.jpg`, data: dataUrl.split(',')[1] }) });
+    const c = ctx(), r = await fetch('/api/files/upload', { method: 'POST', headers: c.getRequestHeaders(), body: JSON.stringify({ name: `tgp_${tag}_${Date.now()}.${ext}`, data: dataUrl.split(',')[1] }) });
     if (r.ok) { const j = await r.json(); if (j.path) return /^(https?:|\/)/.test(j.path) ? j.path : '/' + j.path; }
   } catch (e) { console.warn('[tgp] upload', e); }
   return dataUrl;
@@ -580,8 +615,38 @@ function attachPhoto() {
 function emojiPanel() {
   const p = $('#tgp-emoji'); if (!p) return;
   if (!p.hidden) { p.hidden = true; return; }
-  const E = '😀😂🥹😍🥰😘😎🤔😏😒😢😭😡🤬🥺😴🤗🙄😱😳😐🙃😤😔😞😰🤢🤮🤡💩🤝👍👎👏🙏💪🔥❤️💔💋✨🎉🌹🍷☕🌙⭐🐱🐶👀💀🫶😌🥲😬🖕'.match(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu) || [];
-  p.innerHTML = `<div class="hint">Нажмите — отправить стикером</div><div class="grid">${E.map(e => `<button data-act="stk" data-e="${e}">${e}</button>`).join('')}</div>`; p.hidden = false;
+  p.hidden = false; renderEmoji();
+}
+function renderEmoji() {
+  const p = $('#tgp-emoji'); if (!p) return;
+  const tab = UI.etab || 'e';
+  const head = `<div class="etabs"><button data-act="etab" data-v="e" class="${tab === 'e' ? 'on' : ''}">Эмодзи</button><button data-act="etab" data-v="s" class="${tab === 's' ? 'on' : ''}">Мои стикеры и мемы</button></div>`;
+  if (tab === 'e') {
+    const E = '😀😂🥹😍🥰😘😎🤔😏😒😢😭😡🤬🥺😴🤗🙄😱😳😐🙃😤😔😞😰🤢🤮🤡💩🤝👍👎👏🙏💪🔥❤️💔💋✨🎉🌹🍷☕🌙⭐🐱🐶👀💀🫶😌🥲😬🖕'.match(/\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic})*/gu) || [];
+    p.innerHTML = head + `<div class="grid">${E.map(e => `<button data-act="stk" data-e="${e}">${e}</button>`).join('')}</div>`;
+  } else {
+    const L = S().stickers;
+    p.innerHTML = head + `<div class="grid s">${L.map(x => `<button data-act="cstk" data-id="${x.id}" class="${UI.stkDel ? 'del' : ''}" title="${esc(x.name)}"><img src="${esc(x.url)}"></button>`).join('')}<button data-act="addstk" class="add">＋</button></div>
+      <div class="hint">${L.length ? (UI.stkDel ? 'Режим удаления: нажмите на стикер' : 'Нажмите — отправить') + ' · <a data-act="delstk">' + (UI.stkDel ? 'готово' : 'удалять') + '</a>' : 'Добавьте картинки, гифки, мемы. Персонаж увидит только название — напишите, что на картинке'}</div>`;
+  }
+}
+async function addSticker(file) {
+  if (file.size > 6e6) return window.toastr?.warning('Файл больше 6 МБ');
+  const isGif = /gif$/i.test(file.type);
+  let url, ext = 'png';
+  if (isGif) { url = await new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(file); }); ext = 'gif'; }
+  else { url = await resizeImg(file, 512, .9, 'image/png'); }
+  sheet({ title: 'Новый стикер', html: `<img class="tgp-prev" style="max-height:30vh" src="${url}"><div class="tgp-fld"><label>Название (персонаж увидит только его — опишите смысл)</label><input id="f-sn" placeholder="например: кот орёт"></div>`,
+    actions: [{ label: 'Добавить', cls: 'pri', fn: async sh => {
+      const name = $('#f-sn', sh).value.trim(); if (!name) { window.toastr?.warning('Введите название'); return false; }
+      S().stickers.push({ id: uid(), name, url: await uploadImg(url, 'stk', ext) }); saveS(); UI.etab = 's'; renderEmoji();
+    } }, { label: 'Отмена' }] });
+}
+function plugMenu() {
+  const s = S(), P = profiles();
+  if (!P.length) { sheet({ title: 'Подключение к API', html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">Профилей пока нет. Настройте API в ST как обычно, затем в Extensions → Connection Profiles нажмите «Create» — профиль сохранит ключ и модель. После этого он появится здесь, и телефон сможет писать через другую модель (например, подешевле), не трогая основной чат.</p>', actions: [{ label: 'Понятно' }] }); return; }
+  menuSheet([{ label: (s.profile ? '' : '● ') + 'Текущее подключение ST', fn: () => { s.profile = ''; saveS(); window.toastr?.success('Телефон использует текущее подключение ST'); } },
+    ...P.map(p => ({ label: (s.profile === p.id ? '● ' : '') + p.name + (p.model ? ' · ' + p.model : ''), fn: () => { s.profile = p.id; saveS(); window.toastr?.success('Подключение: ' + p.name); } }))]);
 }
 
 /* ---------- forms ---------- */
@@ -625,6 +690,10 @@ function settingsHTML() {
     ${r('Тема', sel('theme', [['night', 'Ночная синяя'], ['graphite', 'Графит'], ['light', 'Светлая']]))}
     ${r('Обои чата', `<span><button class="tgp-link" data-act="wall">Загрузить</button> <button class="tgp-link" data-act="wallclear">Сброс</button></span>`)}
     ${r('Рамка телефона (ПК)', chk('frame'))}${r('Плавающая кнопка', chk('showFab'))}
+    <div class="tgp-sg">Подключение и картинки</div>
+    ${r('API для телефона', `<select data-set="profile"><option value="">Текущее подключение ST</option>${profiles().map(p => `<option value="${esc(p.id)}" ${s.profile === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`, 'Профили — Extensions → Connection Profiles. Быстрый выбор: кнопка 🔌 вверху')}
+    ${r('Рисовать фото сразу', chk('autoImg'), 'Через ST Image Generation (источник и ключ — в его настройках)')}
+    ${r('Стиль картинок', `<input data-set="imgStyle" value="${esc(s.imgStyle)}" placeholder="например: realistic phone photo">`)}
     <div class="tgp-sg">Ответы персонажей</div>
     ${r('Автоответ через, сек', num('autoDelay', 0, 120), '0 — только по кнопке ✨. Пока пишете, таймер ждёт')}
     ${r('Сообщений в ответе: от', num('minMsgs', 1, 10))}${r('до', num('maxMsgs', 1, 12))}
@@ -663,6 +732,16 @@ function act(name, el, ev) {
     case 'newpost': return askTopic();
     case 'attach': return attachPhoto();
     case 'emoji': return emojiPanel();
+    case 'etab': UI.etab = v; return renderEmoji();
+    case 'addstk': return pickImage(addSticker);
+    case 'delstk': UI.stkDel = !UI.stkDel; return renderEmoji();
+    case 'cstk': {
+      const x = S().stickers.find(q => q.id === id); if (!x) return;
+      if (UI.stkDel) { S().stickers = S().stickers.filter(q => q.id !== id); saveS(); return renderEmoji(); }
+      const ct = D().contacts[UI.chat]; push(ct.id, { from: ct.type === 'channel' ? 'ch' : 'u', t: 'sticker', text: x.name, url: x.url }); if (ct.type === 'dm' || ct.type === 'group') armAuto(ct.id); return;
+    }
+    case 'img': return makeImage(UI.chat, id);
+    case 'plug': return plugMenu();
     case 'stk': { const ct = D().contacts[UI.chat]; push(ct.id, { from: ct.type === 'channel' ? 'ch' : 'u', t: 'sticker', text: el.dataset.e }); if (ct.type === 'dm' || ct.type === 'group') armAuto(ct.id); return; }
     case 'replyclear': UI.replyTo = null; UI.editing = null; renderReplyBar(); { const ta = $('#tgp-input'); if (ta) { ta.value = ''; updateGo(); } } return;
     case 'react': return react(id, el.dataset.e);

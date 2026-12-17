@@ -109,3 +109,15 @@
 #tgp-overlay .tgp-btn.pri{color:#fff}#tgp-overlay .tgp-btn.danger{color:#ff5a5a}#tgp-overlay .tgp-btn.cancel{color:var(--acc)}
 #tgp-overlay .tgp-comp textarea{scrollbar-width:none}#tgp-overlay .tgp-comp textarea::-webkit-scrollbar{display:none}
 .tgp-rxbar{flex-wrap:wrap;border-radius:18px}.tgp-rxbar button{width:16.6%}
+
+#tgp-overlay .tgp-search svg{width:18px;height:18px;flex:none}
+#tgp-overlay .tgp-tabs button svg{width:26px;height:26px}
+#tgp-overlay .tgp-av svg{width:50%;height:50%}
+#tgp-overlay .tgp-photo .ph em{font-size:12px;color:var(--acc);font-style:normal}
+.tgp-photo .ph{cursor:pointer}
+.spin{width:30px;height:30px;border:3px solid rgba(255,255,255,.2);border-top-color:var(--acc);border-radius:50%;animation:tgps 1s linear infinite}@keyframes tgps{to{transform:rotate(360deg)}}
+.tgp-stkimg{display:block;max-width:150px;max-height:150px;object-fit:contain}
+#tgp-emoji .etabs{display:flex;gap:6px;margin-bottom:6px}#tgp-emoji .etabs button{flex:1;padding:6px;border-radius:14px;background:var(--inp);font-size:13px;color:var(--sub)}#tgp-emoji .etabs button.on{background:var(--acc);color:#fff}
+#tgp-emoji .grid.s{grid-template-columns:repeat(4,1fr);gap:6px}#tgp-emoji .grid.s button{aspect-ratio:1;background:var(--inp);border-radius:10px;padding:4px;font-size:30px;color:var(--acc)}#tgp-emoji .grid.s img{width:100%;height:100%;object-fit:contain;display:block}
+#tgp-emoji .grid.s button.del{outline:2px solid #ff5a5a}#tgp-emoji .hint a{color:var(--acc);cursor:pointer}
+#tgp-overlay .tgp-tabs button{color:var(--sub)}#tgp-overlay .tgp-tabs button.on{color:var(--acc)}
