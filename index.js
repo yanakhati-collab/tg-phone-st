@@ -3,7 +3,7 @@
 'use strict';
 const MOD = 'tg_phone';
 const DEF = { enabled: true, showFab: true, frame: true, theme: 'night', wallpaper: '', autoDelay: 5, minMsgs: 1, maxMsgs: 4,
-  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1, profile: '', autoImg: false, imgStyle: '', stickers: [], myName: '', myAvatar: '', cAcc: '', cOut: '', cIn: '', fs: 15.5, rad: 18, wallpreset: '', wallDim: 0, rpToPhone: 'tag', visionProfile: '', autoDescribe: true, imgFolder: '', imgProfile: '', imgAspect: '', imgSource: '', imgKeyOk: false };
+  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1, profile: '', autoImg: false, imgStyle: '', stickers: [], myName: '', myAvatar: '', cAcc: '', cOut: '', cIn: '', fs: 15.5, rad: 18, wallpreset: '', wallDim: 0, rpToPhone: 'tag', visionProfile: '', autoDescribe: true, imgFolder: '', imgProfile: '', imgAspect: '', imgSource: '', imgKeyOk: false, reactMode: 'rare' };
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -146,7 +146,8 @@ function styleRules(un) {
     'Plain chat text only: no narration, no *actions*, no quotation marks around messages, no timestamps.',
     'Texting style that fits the character; short lines are fine. Do not repeat earlier messages.',
     ...(S().stickers.length ? [`Custom meme stickers you may send with [sticker: exact name] (use sparingly, only when it fits): ${S().stickers.slice(0, 40).map(x => x.desc ? `"${x.name}" (${clip(x.desc, 140)})` : `"${x.name}"`).join('; ')}.`] : []),
-    `Optional tags, each in its own line or at the end of a line: [sticker: emoji], [photo: description of the image], [voice: spoken words], [react: emoji] (a reaction to ${un}'s last message, not a message), [reply] at the line start to quote ${un}'s last message.`,
+    `Optional tags, each in its own line or at the end of a line: [sticker: emoji], [photo: description of the image], [voice: spoken words], [reply] at the line start to quote ${un}'s last message.`,
+    ...(s.reactMode === 'off' ? [] : [`Reactions: [react: emoji] puts a reaction on ${un}'s last message instead of (or besides) words. It is RARE — ${{ rare: 'roughly once in five replies or less', some: 'about once in three replies', often: 'now and then' }[s.reactMode || 'rare']}; most replies must have NO reaction. Use it only when a reaction says more than words and this character would really do it. Never react if ${un} has sent nothing new since your last message.`]),
     s.lang.trim() ? `Write in: ${s.lang.trim()}.` : 'Write in the same language as the roleplay.',
     s.style.trim()
   ].filter(Boolean).map((r, i) => `${i + 3}. ${r}`).join('\n');
@@ -300,8 +301,15 @@ async function requestReply(tid) {
     if (curKey() !== key) return;
     if (!items.length && !reacts.length) throw new Error('Пустой ответ модели');
     markRead(tid);
-    const lastU = [...(d.threads[tid] || [])].reverse().find(m => m.from === 'u');
-    if (reacts.length && lastU) { lastU.rx = lastU.rx || {}; lastU.rx[reacts[0]] = 1; renderMsgs(); }
+    const thr = d.threads[tid] || [], lastU = [...thr].reverse().find(m => m.from === 'u');
+    const fresh = thr.length > 0 && thr[thr.length - 1].from === 'u'; // есть новое сообщение пользователя без ответа
+    ct.sinceReact = (ct.sinceReact ?? 99) + 1;
+    const COOL = { rare: 4, some: 2, often: 0 }, mode = S().reactMode || 'rare';
+    let reacted = false;
+    if (reacts.length && lastU && fresh && mode !== 'off' && ct.sinceReact > COOL[mode] && !Object.keys(lastU.rx || {}).length) {
+      lastU.rx = lastU.rx || {}; lastU.rx[reacts[0]] = 1; ct.sinceReact = 0; reacted = true; renderMsgs();
+    }
+    if (!items.length && !reacted) { window.toastr?.info('Персонаж не стал отвечать текстом'); return; }
     for (const it of items) {
       if (S().typing) { setTyping(tid, true); await sleep(clamp((it.text || '').length * 28, 500, 2600)); }
       if (curKey() !== key) return;
@@ -973,6 +981,7 @@ function settingsHTML() {
       r('Стиль картинок', `<input data-set="imgStyle" value="${esc(s.imgStyle)}" placeholder="например: anime">`)) +
     grp('Ответы персонажей', r('Автоответ через, сек', num('autoDelay', 0, 120), '0 — только по кнопке ✨. Пока пишете, таймер ждёт') +
       r('Сообщений в ответе: от', num('minMsgs', 1, 10)) + r('до', num('maxMsgs', 1, 12)) + r('Эффект «печатает…»', chk('typing')) +
+      r('Реакции персонажей', sel('reactMode', [['rare', 'Редко'], ['some', 'Иногда'], ['often', 'Часто'], ['off', 'Выключены']]), 'Ставят по ситуации, а не на каждое сообщение') +
       r('Контекст', sel('ctxMode', [['quiet', 'Карточка + чат ST'], ['raw', 'Только карточка и хвост RP']]), 'Второй вариант не тянет стиль основного промпта') +
       r('Язык сообщений', `<input data-set="lang" value="${esc(s.lang)}" placeholder="как в RP">`) +
       `<div class="tgp-fld pad"><label>Доп. инструкция по стилю</label><textarea data-set="style" rows="3" placeholder="например: пишут без заглавных букв, редко ставят точки">${esc(s.style)}</textarea></div>`) +
