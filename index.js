@@ -3,7 +3,7 @@
 'use strict';
 const MOD = 'tg_phone';
 const DEF = { enabled: true, showFab: true, frame: true, theme: 'night', wallpaper: '', autoDelay: 5, minMsgs: 1, maxMsgs: 4,
-  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1, profile: '', autoImg: false, imgStyle: '', stickers: [], myName: '', myAvatar: '', cAcc: '', cOut: '', cIn: '', fs: 15.5, rad: 18, wallpreset: '', wallDim: 0, rpToPhone: 'tag', visionProfile: '', autoDescribe: true, imgFolder: '', imgProfile: '', imgAspect: '' };
+  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1, profile: '', autoImg: false, imgStyle: '', stickers: [], myName: '', myAvatar: '', cAcc: '', cOut: '', cIn: '', fs: 15.5, rad: 18, wallpreset: '', wallDim: 0, rpToPhone: 'tag', visionProfile: '', autoDescribe: true, imgFolder: '', imgProfile: '', imgAspect: '', imgSource: '', imgKeyOk: false };
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -105,7 +105,7 @@ function ensureInit() {
 /* ---------- state ---------- */
 const UI = { open: false, tab: 'chats', chat: null, replyTo: null, editing: null, search: '', voice: {} };
 const typing = {}, busy = {}, timers = {}, pending = {}, descP = {};
-let SHEET = [], SID = 0, FILECB = null, TMP = {};
+let SHEET = [], SID = 0, FILECB = null, TMP = {}, SHEET_CANCEL = null;
 
 /* ---------- prompts ---------- */
 function cardOf(ct) {
@@ -334,9 +334,23 @@ async function generatePost(tid, topic) {
 
 /* ---------- image generation (через встроенное расширение ST Image Generation) ---------- */
 let IMGX = null, IMGQ = Promise.resolve();
-async function findImageExt() {
+const IMG_MARKERS = ['aspectRatio', 'sendCharAvatar', 'sendUserAvatar', 'npcList', 'npcReferences', 'imageContextEnabled', 'imageSize', 'styles'];
+function cfgModel(v) {
+  if (!v) return '';
+  if (v.apiType === 'novelai') return String(v.novelaiModel === '__custom__' ? (v.novelaiCustomModel || '') : (v.novelaiModel || v.model || '')).trim();
+  if (v.apiType === 'naistera') return String(v.naisteraModel || v.model || '').trim();
+  return String(v.model || v.naisteraModel || '').trim();
+}
+// расширения картинок, которые оставили свои настройки в ST (только форма настроек; ключ не читается и не показывается)
+function imgBuckets() {
+  const es = ctx().extensionSettings || {};
+  return Object.keys(es).filter(k => { const v = es[k]; return v && typeof v === 'object' && typeof v.endpoint === 'string' && typeof v.apiKey === 'string' && IMG_MARKERS.some(m => m in v); })
+    .map(k => ({ key: k, model: cfgModel(es[k]), apiType: es[k].apiType || '', ready: !!(es[k].apiKey && cfgModel(es[k]) && (es[k].endpoint || es[k].apiType === 'naistera')) }));
+}
+const bucketLabel = b => `${b.key} — ${b.model || b.apiType || '?'}`;
+async function findImageMods() {
   const s = S(), man = String(s.imgFolder || '').replace(/[^\w\-.]/g, '');
-  if (IMGX && IMGX.man === man && (IMGX.mod || Date.now() - IMGX.t < 30000)) return IMGX.mod;
+  if (IMGX && IMGX.man === man && (IMGX.mods.length || Date.now() - IMGX.t < 30000)) return IMGX.mods;
   const probe = async f => {
     const base = `/scripts/extensions/third-party/${f}`;
     try {
@@ -346,8 +360,8 @@ async function findImageExt() {
       return { pipeline, settings, folder: f };
     } catch (e) { return null; }
   };
-  let mod = null;
-  if (man) mod = await probe(man);
+  const mods = [];
+  if (man) { const m = await probe(man); if (m) mods.push(m); }
   else {
     let list = [];
     try {
@@ -356,15 +370,28 @@ async function findImageExt() {
     } catch (e) { /* нет */ }
     const rel = f => /imag|gen|draw|pic|art|iig/i.test(f) ? 1 : 0;
     list = list.filter(f => !/tg-phone|telegram/i.test(f)).sort((a, b) => rel(b) - rel(a));
-    for (const f of list) { mod = await probe(f); if (mod) break; }
+    for (const f of list) { const m = await probe(f); if (m) mods.push(m); }
   }
-  IMGX = { man, mod, t: Date.now() };
-  return mod;
+  IMGX = { man, mods, t: Date.now() };
+  return mods;
+}
+async function pickEngine() {
+  const s = S(), es = ctx().extensionSettings || {}, mods = await findImageMods(), key = s.imgSource;
+  if (key) {
+    const bucket = es[key];
+    if (!bucket || typeof bucket !== 'object') throw new Error('Выбранное картинко-расширение не найдено в настройках ST — выберите другое (кнопка 🔌)');
+    const mod = mods.find(m => { try { return m.settings?.getSettings?.() === bucket; } catch (e) { return false; } });
+    return mod ? { kind: 'module', mod, key } : { kind: 'builtin', bucket, key };
+  }
+  if (mods.length) return { kind: 'module', mod: mods[0], key: '' };
+  const ready = imgBuckets().find(b => b.ready);
+  return ready ? { kind: 'builtin', bucket: es[ready.key], key: ready.key } : null;
 }
 function iigBucket() {
-  const es = ctx().extensionSettings || {};
+  const es = ctx().extensionSettings || {}, k = S().imgSource;
+  if (k && es[k] && typeof es[k] === 'object') return es[k];
   if (Array.isArray(es.inline_image_gen?.connectionProfiles)) return es.inline_image_gen;
-  for (const k of Object.keys(es)) { const v = es[k]; if (v && typeof v === 'object' && Array.isArray(v.connectionProfiles) && typeof v.apiType === 'string') return v; }
+  for (const kk of Object.keys(es)) { const v = es[kk]; if (v && typeof v === 'object' && Array.isArray(v.connectionProfiles) && typeof v.apiType === 'string') return v; }
   return null;
 }
 const iigProfiles = () => (iigBucket()?.connectionProfiles || []).filter(p => p && p.id).map(p => ({ id: p.id, name: p.name || p.id }));
@@ -387,6 +414,37 @@ function iigGenerate(mod, prompt) {
   const p = IMGQ.then(run, run); IMGQ = p.catch(() => {});
   return p;
 }
+function askKeyConsent(key) {
+  return new Promise(res => {
+    sheet({ title: `Разрешить использовать «${key}»?`, html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">У этого расширения нет модуля, который можно вызвать. Поэтому телефон возьмёт адрес, модель и API-ключ из его настроек (они уже лежат в вашем ST) и отправит запрос на рисование прямо на тот адрес, что там указан. Ключ не копируется, не сохраняется и никуда больше не отправляется. Разрешение можно отозвать в Настройках.</p>',
+      actions: [{ label: 'Разрешить', cls: 'pri', fn: () => { SHEET_CANCEL = null; S().imgKeyOk = true; saveS(); res(true); } }, { label: 'Отмена' }] });
+    SHEET_CANCEL = () => res(false);
+  });
+}
+// встроенный драйвер: только протокол Naistera (POST /api/generate → data_url)
+async function builtinGenerate(eng, prompt) {
+  const s = S();
+  if (!s.imgKeyOk && !(await askKeyConsent(eng.key))) throw new Error('Без разрешения использовать настройки расширения рисовать нельзя');
+  const base = eng.bucket, prof = s.imgProfile ? (base.connectionProfiles || []).find(p => p.id === s.imgProfile) : null;
+  const cfg = prof ? { ...base, ...Object.fromEntries(Object.entries(prof).filter(([k, v]) => k !== 'id' && k !== 'name' && v !== undefined && v !== '')) } : base;
+  if (cfg.apiType !== 'naistera') throw new Error(`Встроенный драйвер умеет только Naistera, а в «${eng.key}» выбран тип «${cfg.apiType || '?'}». Выберите расширение с модулем (например sillyimages) или профиль Naistera`);
+  if (!cfg.apiKey) throw new Error(`В настройках «${eng.key}» нет API-ключа`);
+  const model = String(cfg.naisteraModel || cfg.model || '').trim();
+  const endpoint = String(cfg.endpoint || '').trim().replace(/\/$/, '') || 'https://naistera.org';
+  const url = endpoint.endsWith('/api/generate') ? endpoint : endpoint + '/api/generate';
+  let style = s.imgStyle || '';
+  if (!style) { const st = (cfg.styles || []).find(x => x && x.id === cfg.activeStyleId); style = String(st?.value ?? st?.style ?? '').trim(); }
+  let aspect = s.imgAspect || cfg.aspectRatio || '1:1';
+  if (/novelai/i.test(model) && !['1:1', '2:3', '3:2', '9:16', '16:9'].includes(aspect)) aspect = '1:1'; // novelai принимает не все пропорции
+  const body = { prompt: style ? `[STYLE: ${style}]\n\n${prompt}` : prompt, aspect_ratio: aspect, model: model || undefined };
+  if (cfg.naisteraPreset) body.preset = cfg.naisteraPreset;
+  const resp = await fetch(url, { method: 'POST', headers: { 'Authorization': 'Bearer ' + cfg.apiKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!resp.ok) throw new Error(`Naistera ${resp.status}: ${(await resp.text()).slice(0, 150)}`);
+  const j = await resp.json();
+  if (!j?.data_url) throw new Error('Naistera не вернула картинку');
+  const u = String(j.data_url);
+  return u.startsWith('data:') ? await uploadImg(u, 'gen', dataExt(u)) : u;
+}
 async function sdGenerate(prompt) {
   const c = ctx();
   if (!c.executeSlashCommandsWithOptions) throw new Error('Расширение для картинок не найдено, а встроенное /sd здесь недоступно');
@@ -401,8 +459,8 @@ async function makeImage(tid, mid) {
   if (!m || m.gen || !m.desc) return;
   m.gen = true; if (UI.chat === tid) renderMsgs();
   try {
-    const mod = await findImageExt();
-    const url = mod ? await iigGenerate(mod, m.desc) : await sdGenerate(m.desc);
+    const eng = await pickEngine();
+    const url = !eng ? await sdGenerate(m.desc) : eng.kind === 'module' ? await iigGenerate(eng.mod, m.desc) : await builtinGenerate(eng, m.desc);
     if (curKey() === key) m.url = url;
   } catch (e) { console.error('[tgp]', e); window.toastr?.error('Telegram Phone: ' + (e.message || e)); }
   finally { m.gen = false; if (UI.chat === tid) renderMsgs(); save(); }
@@ -678,13 +736,14 @@ function askTopic() {
 
 /* ---------- sheets ---------- */
 function sheet({ title, html = '', actions = [], menu = false }) {
+  if (SHEET_CANCEL) { const f = SHEET_CANCEL; SHEET_CANCEL = null; f(); }
   const sh = $('#tgp-sheet'); SHEET = actions; SID++; sh.className = 'on';
   const btn = (a, i) => `<button class="tgp-btn ${a.cls || ''}" data-sa="${i}">${esc(a.label)}</button>`, L = actions.map((a, i) => [a, i]);
   const foot = menu ? `<div class="tgp-sh-a menu">${L.filter(([a]) => a.cls !== 'cancel').map(([a, i]) => btn(a, i)).join('')}</div><div class="tgp-sh-c">${L.filter(([a]) => a.cls === 'cancel').map(([a, i]) => btn(a, i)).join('')}</div>`
     : `<div class="tgp-sh-a">${L.map(([a, i]) => btn(a, i)).join('')}</div>`;
   sh.innerHTML = `<div class="tgp-shbg" data-act="sheetclose"></div><div class="tgp-card"><div class="tgp-grab"></div>${title ? `<div class="tgp-sh-t">${esc(title)}</div>` : ''}<div class="tgp-sh-b">${html}</div>${foot}</div>`;
 }
-function closeSheet() { const sh = $('#tgp-sheet'); if (sh) { sh.className = ''; sh.innerHTML = ''; } SHEET = []; }
+function closeSheet() { if (SHEET_CANCEL) { const f = SHEET_CANCEL; SHEET_CANCEL = null; f(); } const sh = $('#tgp-sheet'); if (sh) { sh.className = ''; sh.innerHTML = ''; } SHEET = []; }
 function menuSheet(items) { sheet({ menu: true, actions: [...items, { label: 'Отмена', cls: 'cancel' }] }); }
 
 function msgMenu(mid) {
@@ -813,17 +872,25 @@ async function toDataUrl(u) {
   return await new Promise((res, rej) => { const f = new FileReader(); f.onload = () => res(f.result); f.onerror = rej; f.readAsDataURL(b); });
 }
 function plugMenu() {
-  const s = S(), P = profiles(), IP = iigProfiles();
+  const s = S(), P = profiles(), IP = iigProfiles(), B = imgBuckets();
   const nm = (id, list, def) => list.find(p => p.id === id)?.name || def;
-  const row = (t, cur, act, extra = '') => `<div class="tgp-sr"><div><b>${t}</b><small>${esc(cur)}</small>${extra}</div><button class="tgp-link" data-act="${act}">Изменить</button></div>`;
+  const cur = B.find(b => b.key === s.imgSource);
+  const row = (t, curv, act, extra = '') => `<div class="tgp-sr"><div><b>${t}</b><small>${esc(curv)}</small>${extra}</div><button class="tgp-link" data-act="${act}">Изменить</button></div>`;
   sheet({ title: 'Подключения', html: `<div class="tgp-grp" style="margin:0">` +
       row('Ответы персонажей', nm(s.profile, P, 'Текущее подключение ST'), 'plug-text') +
       row('ИИ, который смотрит на картинки', nm(s.visionProfile, P, 'Тот же, что отвечает в переписке'), 'plug-vision') +
-      row('Рисование фото', nm(s.imgProfile, IP, 'Как выбрано в расширении картинок'), 'plug-draw', '<small id="tgp-imgstat">ищу расширение картинок…</small>') +
-    `</div><p style="font-size:12px;color:var(--sub);margin:10px 4px 0;line-height:1.4">Ключи остаются в ST и в расширении картинок — телефон их не хранит.</p>`,
+      row('Картинко-расширение', cur ? bucketLabel(cur) : (s.imgSource ? s.imgSource : 'Определять автоматически'), 'plug-src', '<small id="tgp-imgstat">ищу расширение картинок…</small>') +
+      row('Профиль картинко-расширения', nm(s.imgProfile, IP, 'Как в основном чате'), 'plug-draw') +
+    `</div><p style="font-size:12px;color:var(--sub);margin:10px 4px 0;line-height:1.4">Телефон ключи не хранит. Для расширений без модуля (например SLAY) он берёт ключ из их настроек на время запроса, только с вашего разрешения.</p>`,
     actions: [{ label: 'Проверить расширение картинок', fn: async () => { IMGX = null; plugMenu(); return false; } }, { label: 'Готово' }] });
-  const mark = mod => { const e = $('#tgp-imgstat'); if (e) e.textContent = mod ? '✅ Найдено: ' + mod.folder : '⚠️ Расширение картинок не найдено — рисую через /sd. Укажите папку в Настройках'; };
-  findImageExt().then(mark).catch(() => mark(null));
+  const mark = eng => { const e = $('#tgp-imgstat'); if (!e) return; e.textContent = !eng ? '⚠️ Не найдено — рисую через /sd' : eng.kind === 'module' ? '✅ Модуль: ' + (eng.mod.folder) : '✅ Встроенный драйвер' + (s.imgKeyOk ? '' : ' — спросит разрешение при первом рисовании'); };
+  pickEngine().then(mark).catch(err => { const e = $('#tgp-imgstat'); if (e) e.textContent = '⚠️ ' + (err.message || err); });
+}
+function srcMenu() {
+  const s = S(), B = imgBuckets();
+  if (!B.length) return sheet({ title: 'Картинко-расширение', html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">Расширения картинок со своими настройками не найдены. Установите и настройте его (например sillyimages), потом нажмите «Проверить расширение картинок».</p>', actions: [{ label: 'Назад', fn: () => { plugMenu(); } }] });
+  menuSheet([{ label: (s.imgSource ? '' : '● ') + 'Определять автоматически', fn: () => { s.imgSource = ''; s.imgProfile = ''; saveS(); plugMenu(); } },
+    ...B.map(b => ({ label: (s.imgSource === b.key ? '● ' : '') + bucketLabel(b), fn: () => { s.imgSource = b.key; s.imgProfile = ''; saveS(); plugMenu(); } }))]);
 }
 function textMenu() {
   const s = S(), P = profiles();
@@ -839,7 +906,7 @@ function visionMenu() {
 function imgPlugMenu() {
   const s = S(), P = iigProfiles();
   if (!P.length) return sheet({ title: 'Рисование фото', html: '<p style="font-size:14px;line-height:1.5;color:var(--sub)">Профили расширения для картинок (например sillyimages) не найдены. Если оно установлено, создайте профиль в его настройках (Extensions → Генерация картинок), и он появится здесь. Пока телефон рисует через то, что выбрано там сейчас.</p>', actions: [{ label: 'Назад', fn: () => { plugMenu(); } }] });
-  menuSheet([{ label: (s.imgProfile ? '' : '● ') + 'Как выбрано в расширении картинок', fn: () => { s.imgProfile = ''; saveS(); plugMenu(); } },
+  menuSheet([{ label: (s.imgProfile ? '' : '● ') + 'Как в основном чате', fn: () => { s.imgProfile = ''; saveS(); plugMenu(); } },
     ...P.map(p => ({ label: (s.imgProfile === p.id ? '● ' : '') + p.name, fn: () => { s.imgProfile = p.id; saveS(); plugMenu(); } }))]);
 }
 
@@ -898,7 +965,9 @@ function settingsHTML() {
       r('Какой ИИ смотрит на картинки', prof('visionProfile', 'Тот же, что отвечает в переписке'), 'Нужна модель, которая видит изображения. Пусто — тот же ИИ, что пишет ответы (кнопка 🔌)') +
       r('Описывать мои картинки', chk('autoDescribe'), 'Персонаж узнает, что на фото или меме') +
       r('Рисовать фото сразу', chk('autoImg'), 'Через ST Image Generation (источник и ключ — в его настройках)') +
-      r('Профиль картинок', `<select data-set="imgProfile"><option value="">Как выбрано в расширении картинок</option>${iigProfiles().map(p => `<option value="${esc(p.id)}" ${s.imgProfile === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`, 'Из sillyimages или похожего расширения. Ключи остаются в нём') +
+      r('Картинко-расширение', `<select data-set="imgSource"><option value="">Определять автоматически</option>${imgBuckets().map(b => `<option value="${esc(b.key)}" ${s.imgSource === b.key ? 'selected' : ''}>${esc(bucketLabel(b))}</option>`).join('')}</select>`, 'Если установлено несколько — выберите нужное') +
+      r('Профиль картинко-расширения', `<select data-set="imgProfile"><option value="">Как в основном чате</option>${iigProfiles().map(p => `<option value="${esc(p.id)}" ${s.imgProfile === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`, 'Профили выбранного расширения. Ключи остаются в нём') +
+      r('Разрешить брать ключ из настроек расширения', chk('imgKeyOk'), 'Нужно только для расширений без модуля (например SLAY): телефон отправит запрос на их адрес с их ключом') +
       r('Соотношение сторон фото', sel('imgAspect', [['', 'По умолчанию'], ['1:1', '1:1'], ['3:4', '3:4'], ['4:3', '4:3'], ['2:3', '2:3'], ['9:16', '9:16'], ['16:9', '16:9']])) +
       r('Папка расширения картинок', `<input data-set="imgFolder" value="${esc(s.imgFolder)}" placeholder="авто">`, 'Заполнять только если авто не нашло') +
       r('Стиль картинок', `<input data-set="imgStyle" value="${esc(s.imgStyle)}" placeholder="например: anime">`)) +
@@ -920,6 +989,7 @@ function setField(el) {
   if (k === 'scope') { ensureInit(); closeChatView(); renderMain(); refreshInject(); }
   if (k === 'inject' || k === 'injectN' || k === 'rpToPhone') refreshInject();
   if (k === 'imgFolder') IMGX = null;
+  if (k === 'imgSource') { S().imgProfile = ''; saveS(); renderList(); }
 }
 function download(name, text) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
 
@@ -953,6 +1023,7 @@ function act(name, el, ev) {
     case 'plug-text': return textMenu();
     case 'plug-vision': return visionMenu();
     case 'plug-draw': return imgPlugMenu();
+    case 'plug-src': return srcMenu();
     case 'avclear': TMP.avatar = ''; $('#tgp-avprev').innerHTML = avatar({ name: $('#f-name')?.value || '?', avatar: '', type: 'x' }, 64); return;
     case 'myav': return pickImage(async f => { S().myAvatar = await uploadImg(await resizeImg(f, 256), 'me'); saveS(); const e = $('#tgp-meav'); if (e) e.innerHTML = avatar({ name: userName(), avatar: S().myAvatar, type: 'x' }, 64); });
     case 'myavclear': S().myAvatar = ''; saveS(); { const e = $('#tgp-meav'); if (e) e.innerHTML = avatar({ name: userName(), avatar: '', type: 'x' }, 64); } return;
