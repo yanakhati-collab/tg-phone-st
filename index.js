@@ -2,8 +2,9 @@
 (() => {
 'use strict';
 const MOD = 'tg_phone';
+const VERSION = '1.5.0';
 const DEF = { enabled: true, showFab: true, frame: true, theme: 'night', wallpaper: '', autoDelay: 5, minMsgs: 1, maxMsgs: 4,
-  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1, profile: '', autoImg: false, imgStyle: '', stickers: [], myName: '', myAvatar: '', cAcc: '', cOut: '', cIn: '', fs: 15.5, rad: 18, wallpreset: '', wallDim: 0, rpToPhone: 'tag', visionProfile: '', autoDescribe: true, imgFolder: '', imgProfile: '', imgAspect: '', imgSource: '', imgKeyOk: false, reactMode: 'rare' };
+  typing: true, ctxMode: 'quiet', inject: true, injectN: 8, lang: '', style: '', offset: 0, scope: 'chat', fabX: -1, fabY: -1, profile: '', autoImg: false, imgStyle: '', stickers: [], myName: '', myAvatar: '', cAcc: '', cOut: '', cIn: '', fs: 15.5, rad: 18, wallpreset: '', wallDim: 0, rpToPhone: 'tag', visionProfile: '', autoDescribe: true, imgFolder: '', imgProfile: '', imgAspect: '', imgSource: '', imgKeyOk: false, reactMode: 'rare', imgFrame: 'auto' };
 
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -341,6 +342,18 @@ async function generatePost(tid, topic) {
 }
 
 /* ---------- image generation (через встроенное расширение ST Image Generation) ---------- */
+// кто в кадре: по умолчанию фото от персонажа — он один; пользователь только если назван в описании
+function defaultFrame(m) {
+  const un = userName().toLowerCase(), d = String(m.desc || '').toLowerCase();
+  const withUser = (un.length > 1 && d.includes(un)) || /\b(together|both of us|with you|selfie of us)\b|вместе|вдвоём|вдвоем|мы с тобой|с тобой/.test(d);
+  return m.from === 'u' ? { char: false, user: true } : { char: true, user: !!withUser };
+}
+function framePrompt(prompt, f) {
+  if (S().imgFrame === 'off' || !f) return prompt;
+  if (f.char && !f.user) return prompt + '. Solo, only one person in the frame.';
+  if (!f.char && !f.user) return prompt + '. No people in the frame.';
+  return prompt;
+}
 let IMGX = null, IMGQ = Promise.resolve();
 const IMG_MARKERS = ['aspectRatio', 'sendCharAvatar', 'sendUserAvatar', 'npcList', 'npcReferences', 'imageContextEnabled', 'imageSize', 'styles'];
 function cfgModel(v) {
@@ -404,12 +417,17 @@ function iigBucket() {
 }
 const iigProfiles = () => (iigBucket()?.connectionProfiles || []).filter(p => p && p.id).map(p => ({ id: p.id, name: p.name || p.id }));
 const dataExt = u => { const m = /^data:image\/(\w+)/.exec(u); const e = (m ? m[1] : 'png').toLowerCase(); return e === 'jpeg' ? 'jpg' : e; };
-function iigGenerate(mod, prompt) {
+function iigGenerate(mod, prompt, frame) {
   const run = async () => {
     const s = S(), live = mod.settings?.getSettings?.(), bucket = iigBucket();
     const prof = s.imgProfile ? (bucket?.connectionProfiles || []).find(p => p.id === s.imgProfile) : null;
     const saved = {};
     if (prof && live) for (const k of Object.keys(prof)) if (k !== 'id' && k !== 'name' && k in live && prof[k] !== undefined) { saved[k] = live[k]; live[k] = prof[k]; }
+    // только ограничиваем: выключаем лишние аватарки-референсы, но не включаем то, что вы отключили в расширении
+    if (live && frame && s.imgFrame !== 'off') {
+      const fk = { sendCharAvatar: !!frame.char, naisteraSendCharAvatar: !!frame.char, sendUserAvatar: !!frame.user, naisteraSendUserAvatar: !!frame.user };
+      for (const k in fk) if (k in live) { if (!(k in saved)) saved[k] = live[k]; live[k] = !!live[k] && fk[k]; }
+    }
     try {
       const opts = {}; if (s.imgAspect) opts.aspectRatio = s.imgAspect;
       const out = await mod.pipeline.generateImageWithRetry(prompt, s.imgStyle || '', () => {}, opts);
@@ -468,7 +486,8 @@ async function makeImage(tid, mid) {
   m.gen = true; if (UI.chat === tid) renderMsgs();
   try {
     const eng = await pickEngine();
-    const url = !eng ? await sdGenerate(m.desc) : eng.kind === 'module' ? await iigGenerate(eng.mod, m.desc) : await builtinGenerate(eng, m.desc);
+    const frame = m.frame || defaultFrame(m), text = framePrompt(m.desc, frame);
+    const url = !eng ? await sdGenerate(text) : eng.kind === 'module' ? await iigGenerate(eng.mod, text, frame) : await builtinGenerate(eng, text);
     if (curKey() === key) m.url = url;
   } catch (e) { console.error('[tgp]', e); window.toastr?.error('Telegram Phone: ' + (e.message || e)); }
   finally { m.gen = false; if (UI.chat === tid) renderMsgs(); save(); }
@@ -679,7 +698,8 @@ function msgHTML(m, p, n, ct, d) {
   let body = '';
   if (m.reply) body += `<div class="tgp-quote" data-act="jump" data-id="${m.reply.id}"><b>${esc(m.reply.name)}</b><span>${esc(clip(m.reply.text, 70))}</span></div>`;
   if (m.t === 'sticker') return `<div class="tgp-row ${out ? 'out' : 'in'} stk ${first ? 'first' : ''} ${last ? 'last' : ''}" data-id="${m.id}"><div class="tgp-bubble">${m.url ? `<img class="tgp-stkimg" src="${esc(m.url)}" alt="${esc(m.text)}">` : `<div class="tgp-sticker">${esc(m.text)}</div>`}${meta}${rxHTML(m, ch)}</div></div>`;
-  if (m.t === 'photo') body += `<div class="tgp-photo">${m.url ? `<img src="${esc(m.url)}" data-act="zoom">` : `<div class="ph" data-act="img" data-id="${m.id}">${m.gen ? '<div class="spin"></div><span>Рисую…</span>' : `📷<span>${esc(m.desc)}</span>${m.desc && m.from !== 'u' ? '<em>Нажмите, чтобы нарисовать</em>' : ''}`}</div>`}</div>${m.ai && (m.aiok || descP[m.id]) ? `<div class="tgp-aidesc">${descP[m.id] ? '👁 ИИ смотрит на картинку…' : '👁 ' + esc(clip(m.desc, 600))}</div>` : ''}`;
+  if (m.t === 'photo') { const canDraw = m.desc && !m.ai && (m.from !== 'u' || m.dr); body += `<div class="tgp-photo">${m.url ? `<img src="${esc(m.url)}" data-act="zoom">` : `<div class="ph" data-act="img" data-id="${m.id}">${m.gen ? '<div class="spin"></div><span>Рисую…</span>' : `📷<span>${esc(m.desc)}</span>${canDraw ? '<em>Нажмите, чтобы нарисовать</em>' : ''}`}</div>`}${canDraw && !m.gen ? `<button class="tgp-repaint" data-act="repaint" data-id="${m.id}">🔄 Перерисовать</button>` : ''}</div>`; }
+      body += `${m.ai && (m.aiok || descP[m.id]) ? `<div class="tgp-aidesc">${descP[m.id] ? '👁 ИИ смотрит на картинку…' : '👁 ' + esc(clip(m.desc, 600))}</div>` : ''}`;
   if (m.t === 'voice') {
     const open = UI.voice[m.id];
     body += `<div class="tgp-voice" data-act="voice" data-id="${m.id}"><span class="pl">${I.play}</span><span class="wv">${bars(m.id)}</span><span class="du">0:${String(clamp(Math.round(m.text.length / 14), 2, 59)).padStart(2, '0')}</span></div>${open ? `<div class="tgp-vtxt">${esc(m.text)}</div>` : ''}`;
@@ -759,7 +779,7 @@ function msgMenu(mid) {
   const rx = ['👍', '❤️', '😂', '😮', '😢', '🔥', '👎', '😡', '🙄', '💔', '🤡', '🤮', '💩', '🥱', '😒', '🤨', '🖕', '💀'];
   sheet({ html: `<div class="tgp-rxbar">${rx.map(e => `<button data-act="react" data-id="${mid}" data-e="${e}">${e}</button>`).join('')}</div>`, menu: true, actions: [
     ...(ct.type !== 'channel' ? [{ label: 'Ответить', fn: () => { UI.replyTo = { id: m.id, name: m.from === 'u' ? userName() : (d.contacts[m.from]?.name || ct.name), text: msgPreview(m) }; UI.editing = null; renderReplyBar(); $('#tgp-input')?.focus(); } }] : []),
-    ...(m.t === 'photo' && m.desc && m.from !== 'u' ? [{ label: '🖼 Нарисовать заново', fn: () => { m.url = ''; makeImage(ct.id, m.id); } }] : []),
+    ...(m.t === 'photo' && m.desc && !m.ai && (m.from !== 'u' || m.dr) ? [{ label: '🔄 Перерисовать / изменить описание', fn: () => photoSheet(ct.id, m.id) }] : []),
     { label: 'Копировать', fn: () => navigator.clipboard?.writeText(m.text || m.desc || '') },
     ...((m.from === 'u' || ct.type === 'channel') && m.t === 'text' ? [{ label: 'Изменить', fn: () => { UI.editing = m; UI.replyTo = null; renderReplyBar(); const ta = $('#tgp-input'); if (ta) { ta.value = m.text; updateGo(); ta.focus(); } } }] : []),
     { label: 'Удалить', cls: 'danger', fn: () => { d.threads[ct.id] = d.threads[ct.id].filter(x => x.id !== mid); renderMsgs(); renderList(); save(); } },
@@ -834,6 +854,30 @@ function attachPhoto() {
         if (ct.type === 'dm' || ct.type === 'group') armAuto(tid);
       } }, { label: 'Отмена' }] });
   });
+}
+function frameBoxes(f) {
+  return `<label class="tgp-chk"><input type="checkbox" id="f-fc" ${f.char ? 'checked' : ''}> Персонаж в кадре</label><label class="tgp-chk"><input type="checkbox" id="f-fu" ${f.user ? 'checked' : ''}> Я в кадре</label>
+    <p style="font-size:12px;color:var(--sub);margin:4px 2px 0;line-height:1.4">Лишних людей в кадре не будет: если «Я в кадре» выключено, аватарка юзера для этого фото не отправляется.</p>`;
+}
+function photoSheet(tid, mid) {
+  const m = (D().threads[tid] || []).find(x => x.id === mid); if (!m) return;
+  const f = m.frame || defaultFrame(m);
+  sheet({ title: 'Перерисовать фото', html: `<div class="tgp-fld"><label>Описание (промпт) — что нарисовать</label><textarea id="f-pp" rows="5">${esc(m.desc || '')}</textarea></div>${frameBoxes(f)}`,
+    actions: [{ label: 'Нарисовать', cls: 'pri', fn: sh => {
+      const desc = $('#f-pp', sh).value.trim(); if (!desc) { window.toastr?.warning('Введите описание'); return false; }
+      m.desc = desc; m.frame = { char: $('#f-fc', sh).checked, user: $('#f-fu', sh).checked }; m.url = '';
+      makeImage(tid, mid);
+    } }, { label: 'Отмена' }] });
+}
+function drawNew() {
+  const ct = D().contacts[UI.chat]; if (!ct) return;
+  sheet({ title: 'Нарисовать фото по описанию', html: `<div class="tgp-fld"><label>Что на фото (персонаж увидит это описание)</label><textarea id="f-pp" rows="5" placeholder="например: я на кухне с чашкой кофе, утренний свет, селфи"></textarea></div>${frameBoxes({ char: false, user: true })}`,
+    actions: [{ label: 'Нарисовать и отправить', cls: 'pri', fn: sh => {
+      const desc = $('#f-pp', sh).value.trim(); if (!desc) { window.toastr?.warning('Введите описание'); return false; }
+      const m = push(ct.id, { from: ct.type === 'channel' ? 'ch' : 'u', t: 'photo', desc, text: '', dr: true, frame: { char: $('#f-fc', sh).checked, user: $('#f-fu', sh).checked } });
+      makeImage(ct.id, m.id);
+      if (ct.type === 'dm' || ct.type === 'group') armAuto(ct.id);
+    } }, { label: 'Отмена' }] });
 }
 function emojiPanel() {
   const p = $('#tgp-emoji'); if (!p) return;
@@ -969,13 +1013,15 @@ function settingsHTML() {
       r('Своё фото на фон', `<span><button class="tgp-link" data-act="wall">Загрузить</button><button class="tgp-link" data-act="wallclear">Убрать</button></span>`) +
       r('Затемнение своего фона', rng('wallDim', 0, 80, 5)) + r('Рамка телефона (ПК)', chk('frame')) + r('Плавающая кнопка', chk('showFab')) +
       `<div class="tgp-sr"><button class="tgp-link" data-act="lookreset">Сбросить оформление</button></div>`) +
-    grp('Подключение и картинки', r('Все подключения в одном окне', `<button class="tgp-link" data-act="plug">Открыть</button>`, 'То же, что кнопка 🔌 вверху') + r('ИИ для ответов в переписке', prof('profile', 'Текущее подключение ST'), 'Профили — Extensions → Connection Profiles. Быстрый выбор: кнопка 🔌 вверху') +
-      r('Какой ИИ смотрит на картинки', prof('visionProfile', 'Тот же, что отвечает в переписке'), 'Нужна модель, которая видит изображения. Пусто — тот же ИИ, что пишет ответы (кнопка 🔌)') +
-      r('Описывать мои картинки', chk('autoDescribe'), 'Персонаж узнает, что на фото или меме') +
-      r('Рисовать фото сразу', chk('autoImg'), 'Через ST Image Generation (источник и ключ — в его настройках)') +
-      r('Картинко-расширение', `<select data-set="imgSource"><option value="">Определять автоматически</option>${imgBuckets().map(b => `<option value="${esc(b.key)}" ${s.imgSource === b.key ? 'selected' : ''}>${esc(bucketLabel(b))}</option>`).join('')}</select>`, 'Если установлено несколько — выберите нужное') +
+    grp('ИИ для переписки и описания картинок', r('Все подключения в одном окне', `<button class="tgp-link" data-act="plug">Открыть</button>`, 'То же, что кнопка 🔌 вверху') +
+      r('ИИ для ответов в переписке', prof('profile', 'Текущее подключение ST'), 'Профили — Extensions → Connection Profiles') +
+      r('ИИ, который описывает присланные вами картинки', prof('visionProfile', 'Тот же, что отвечает в переписке'), 'Нужна модель, которая видит изображения. Это не рисование') +
+      r('Описывать мои картинки', chk('autoDescribe'), 'Персонаж узнает, что на фото или меме')) +
+    grp('Рисование фото', r('Картинко-расширение', `<select data-set="imgSource"><option value="">Определять автоматически</option>${imgBuckets().map(b => `<option value="${esc(b.key)}" ${s.imgSource === b.key ? 'selected' : ''}>${esc(bucketLabel(b))}</option>`).join('')}</select>`, 'Если установлено несколько — выберите нужное') +
       r('Профиль картинко-расширения', `<select data-set="imgProfile"><option value="">Как в основном чате</option>${iigProfiles().map(p => `<option value="${esc(p.id)}" ${s.imgProfile === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`, 'Профили выбранного расширения. Ключи остаются в нём') +
       r('Разрешить брать ключ из настроек расширения', chk('imgKeyOk'), 'Нужно только для расширений без модуля (например SLAY): телефон отправит запрос на их адрес с их ключом') +
+      r('Сразу рисовать фото персонажа', chk('autoImg'), 'Иначе фото рисуется по нажатию на заглушку') +
+      r('Кто в кадре', sel('imgFrame', [['auto', 'Решать по описанию'], ['off', 'Не вмешиваться']]), 'По умолчанию на фото персонажа только он; юзер — если назван в описании. Можно менять для каждого фото кнопкой «Перерисовать»') +
       r('Соотношение сторон фото', sel('imgAspect', [['', 'По умолчанию'], ['1:1', '1:1'], ['3:4', '3:4'], ['4:3', '4:3'], ['2:3', '2:3'], ['9:16', '9:16'], ['16:9', '16:9']])) +
       r('Папка расширения картинок', `<input data-set="imgFolder" value="${esc(s.imgFolder)}" placeholder="авто">`, 'Заполнять только если авто не нашло') +
       r('Стиль картинок', `<input data-set="imgStyle" value="${esc(s.imgStyle)}" placeholder="например: anime">`)) +
@@ -989,7 +1035,7 @@ function settingsHTML() {
       r('Сообщения из РП → в телефон', sel('rpToPhone', [['tag', 'Включено'], ['off', 'Выключено']]), 'Если персонаж в РП пишет [tg: текст], это придёт сюда') +
       r('Время в сюжете', `<input type="time" id="tgp-clk" value="${tm(now())}"> <button class="tgp-link" data-act="clkreset">Реальное</button>`) +
       r('Хранение', sel('scope', [['chat', 'Отдельно для каждого чата ST'], ['global', 'Общее для всех']]))) +
-    grp('Данные', `<div class="tgp-sr"><button class="tgp-link" data-act="export">Экспорт</button><button class="tgp-link" data-act="import">Импорт</button><button class="tgp-link dng" data-act="wipe">Стереть всё</button></div>`) + '<div style="height:30px"></div>';
+    grp('Данные', r('Версия расширения', `<span>${VERSION}</span>`) + `<div class="tgp-sr"><button class="tgp-link" data-act="export">Экспорт</button><button class="tgp-link" data-act="import">Импорт</button><button class="tgp-link dng" data-act="wipe">Стереть всё</button></div>`) + '<div style="height:30px"></div>';
 }
 function setField(el) {
   const k = el.dataset.set; if (!k) return;
@@ -1015,7 +1061,8 @@ function act(name, el, ev) {
     case 'editct': { const ct = D().contacts[UI.chat]; if (ct && ct.type !== 'saved') formSheet(ct.type, ct); return; }
     case 'go': return goAction();
     case 'newpost': return askTopic();
-    case 'attach': return attachPhoto();
+    case 'attach': return menuSheet([{ label: '🖼 Фото с устройства', fn: () => attachPhoto() }, { label: '🎨 Нарисовать фото по описанию', fn: () => drawNew() }]);
+    case 'repaint': return photoSheet(UI.chat, id);
     case 'emoji': return emojiPanel();
     case 'etab': UI.etab = v; return renderEmoji();
     case 'addstk': return pickImage(addSticker);

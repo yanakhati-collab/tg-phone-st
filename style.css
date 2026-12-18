@@ -144,3 +144,6 @@
 .tgp-item{border-radius:0;transition:background .15s}
 .tgp-sh-t{font-size:17px;font-weight:600}
 .tgp-me-b>div,.tgp-sr>span{display:flex;gap:12px;align-items:center}
+
+.tgp-photo{position:relative}
+#tgp-overlay .tgp-repaint{position:absolute;top:8px;right:8px;background:rgba(0,0,0,.6);color:#fff;border-radius:14px;padding:4px 10px;font-size:12.5px;backdrop-filter:blur(4px)}
